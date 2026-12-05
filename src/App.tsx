@@ -24,6 +24,7 @@ import SiteLegalFooter from "./components/SiteLegalFooter";
 import CookieConsent from "./components/CookieConsent";
 import AssistantWidget from "./components/AssistantWidget";
 import "./pages/CookiePolicyPage.css";
+import AssistantWidget from "./components/AssistantWidget";
 
 const queryClient = new QueryClient();
 
