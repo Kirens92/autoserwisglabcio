@@ -8,6 +8,8 @@ import { createSearchConsole } from "./search-console.mjs";
 import { readLandingPages, publishedLandingPages, saveLandingPage } from "./seo-landing-pages.mjs";
 import { createAiAutomation } from "./seo-ai-automation.mjs";
 import { readKnowledge, publicKnowledge, saveKnowledge, knowledgeHtml, categories } from "./seo-knowledge.mjs";
+import { createIndexNow, fingerprint } from "./seo-indexnow.mjs";
+import { createSeoMonitor } from "./seo-monitor.mjs";
 const searchConsole = createSearchConsole();
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -375,6 +377,12 @@ function buildAiKnowledgeText() {
     JSON.stringify(publicEcuTcu, null, 2),
     "~~~",
     "",
+    "## Opublikowane podstrony usług",
+    ...publishedLandingPages(DATA_DIR).map(p=>"- ["+p.title.replace(/\s+/g," ")+"]("+SITE_ORIGIN+"/uslugi/"+p.slug+"): "+p.description.replace(/\s+/g," ")),
+    "",
+    "## Opublikowane poradniki",
+    ...publicKnowledge(DATA_DIR).map(a=>"- ["+a.title.replace(/\s+/g," ")+"]("+SITE_ORIGIN+"/poradniki/"+a.slug+"): "+a.description.replace(/\s+/g," ")),
+    "",
   ].join("\n");
 }
 
@@ -513,6 +521,28 @@ function knowledgeLinks(){
  return ["/","/uslugi","/ecu-tcu","/realizacje",...publishedLandingPages(DATA_DIR).map(p=>"/uslugi/"+p.slug),...realizations().filter(r=>typeof r?.slug==="string").map(r=>"/realizacje/"+encodeURIComponent(r.slug))];
 }
 
+function publicIndexSnapshot(){
+  // Fail closed on damaged optional stores rather than reporting false removals.
+  readLandingPages(DATA_DIR);readKnowledge(DATA_DIR);
+  const articles=publicKnowledge(DATA_DIR),landing=publishedLandingPages(DATA_DIR),records=realizations(),config=siteContent(),serviceList=services();
+  const raw=[
+    ["/",config],["/uslugi",{serviceList,landing,hasKnowledge:articles.length>0}],["/ecu-tcu",ecuTcuContent()],["/realizacje",records],
+    ...records.filter(r=>typeof r?.slug==="string"&&r.slug.trim()).map(r=>["/realizacje/"+encodeURIComponent(r.slug.trim()),r]),
+    ...landing.map(p=>["/uslugi/"+p.slug,p]),
+    ...(articles.length?[["/poradniki",articles.map(a=>[a.slug,a.title,a.description,a.updatedAt])],...articles.map(a=>["/poradniki/"+a.slug,a])]:[])
+  ];
+  return raw.filter(([route])=>!seoForPath(route).robots.includes("noindex")&&!seoForPath(route).status).map(([route,value])=>({path:route,hash:fingerprint(value)}));
+}
+const indexNow=createIndexNow({dir:DATA_DIR,staging:SEO_NOINDEX,snapshot:publicIndexSnapshot});
+const seoMonitor=createSeoMonitor({
+ dir:DATA_DIR,origin:"http://127.0.0.1:"+PORT,enabled:process.env.SEO_MONITOR_ENABLED==="1",
+ context:async()=>{
+  const audit=buildSeoAudit();
+  let gsc={state:SEO_NOINDEX?"staging-disabled":"not-configured",queries:[]};
+  if(!SEO_NOINDEX){try{gsc=await searchConsole.report(28);}catch{gsc={state:"unavailable",queries:[]};}}
+  return {audit,gsc,articles:publicKnowledge(DATA_DIR),allowedLinks:knowledgeLinks(),services:publishedLandingPages(DATA_DIR).map(p=>({path:"/uslugi/"+p.slug,title:p.title}))};
+ }
+});
 const aiAutomation = createAiAutomation({
   dir: DATA_DIR, staging: SEO_NOINDEX,
   context: async () => {
@@ -526,6 +556,8 @@ const aiAutomation = createAiAutomation({
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (SEO_NOINDEX) res.setHeader("x-robots-tag", "noindex, nofollow");
+  const indexKey=indexNow.keyForPath(url.pathname);
+  if(indexKey&&["GET","HEAD"].includes(req.method)){res.writeHead(200,{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"});res.end(req.method==="HEAD"?"":indexKey);return;}
   if (["/nowa-strona", "/nowa-strona/"].includes(url.pathname) && ["GET", "HEAD"].includes(req.method)) {
     res.writeHead(301, { location: "/" + url.search });
     res.end();
@@ -785,6 +817,25 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if(["/api/admin/seo/indexnow","/api/admin/seo/health"].includes(url.pathname)){
+    const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
+    if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
+    if(!["GET","POST"].includes(req.method)){sendJson(res,405,{message:"Niedozwolona metoda"},{...headers,allow:"GET, POST"});return;}
+    const indexing=url.pathname.endsWith("/indexnow"),module=indexing?indexNow:seoMonitor;
+    try{
+      if(req.method==="GET"){sendJson(res,200,module.status(),headers);return;}
+      if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
+      if(req.headers["sec-fetch-site"]==="cross-site"){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
+      const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size<=2048)chunks.push(chunk);}
+      if(size>2048){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
+      let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
+      if(!["run","initial"].includes(input?.action)||(!indexing&&input.action==="initial")){sendJson(res,400,{message:"Nieznana operacja"},headers);return;}
+      const result=indexing?await indexNow.tick({initial:input.action==="initial"}):await seoMonitor.run();
+      sendJson(res,200,{...module.status(),result},headers);
+    }catch{sendJson(res,500,{message:"Nie udało się wykonać zadania SEO."},headers);}
+    return;
+  }
+
   if (url.pathname === "/api/admin/seo/audit") {
     const headers = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
     if (!isAdmin(req)) { sendJson(res, 401, { message: "Brak dostępu" }, headers); return; }
@@ -864,5 +915,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   aiAutomation.start();
+  indexNow.start();
+  seoMonitor.start();
   console.log(`Serwer produkcyjny: http://localhost:${PORT}  (proxy /mw -> ${MW_BASE}/api)`);
 });
