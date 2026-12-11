@@ -14,6 +14,7 @@ import Realizations from "./pages/Realizations";
 import RealizationDetail from "./pages/RealizationDetail";
 import AdminRealizations from "./pages/AdminRealizations";
 import AdminSiteContent from "./pages/AdminSiteContent";
+import AdminSeoCenter from "./pages/AdminSeoCenter";
 import ServicesPage from "./pages/ServicesPage";
 import NewHomepage from "./pages/NewHomepage";
 import PartnersPage from "./pages/PartnersPage";
@@ -53,6 +54,7 @@ const App = () => (
           <Route path="/admin/partnerzy" element={<AdminPartners />} />
           <Route path="/admin/opinie" element={<AdminGoogleReviews />} />
           <Route path="/admin/seo" element={<AdminSiteContent />} />
+          <Route path="/admin/seo-center" element={<AdminSeoCenter />} />
           <Route path="/admin/ustawienia" element={<AdminSettings />} />
 
           <Route path="/realizacje" element={<Realizations />} />
