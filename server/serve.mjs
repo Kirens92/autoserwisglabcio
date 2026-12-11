@@ -291,7 +291,7 @@ function serveStatic(req, res) {
         try{
           const rendered=buildPublicSeo({route:normalized,origin:SITE_ORIGIN,site:siteContent(),services:services(),ecu:ecuTcuContent(),realizations:realizations(),landing:publishedLandingPages(DATA_DIR),articles:publicKnowledge(DATA_DIR),seo,escape:xmlEscape});
           if(rendered.html)html=html.replace(/<div\s+id="root">\s*<\/div>/i,()=>'<div id="root">'+rendered.html+'</div>');
-          if(rendered.schema.length)html=html.replace(/<\/head>/i,()=>'<script id="seo-server-schema" type="application/ld+json">'+jsonLd({"@context":"https://schema.org","@graph":rendered.schema.map(({"@context":_context,...node})=>node)})+'</script></head>');
+          if(rendered.schema.length)html=html.replace(/<\/head>/i,()=>'<script id="seo-server-schema" data-route="'+xmlEscape(normalized)+'" type="application/ld+json">'+jsonLd({"@context":"https://schema.org","@graph":rendered.schema.map(({"@context":_context,...node})=>node)})+'</script></head>');
           if(rendered.image){
             html=html.replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,()=>'<meta property="og:image" content="'+xmlEscape(rendered.image)+'" />');
             html=html.replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,()=>'<meta name="twitter:image" content="'+xmlEscape(rendered.image)+'" />');
