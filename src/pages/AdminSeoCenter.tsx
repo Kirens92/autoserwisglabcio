@@ -4,6 +4,7 @@ import { BarChart3, ExternalLink, RefreshCw, Search, ShieldCheck } from "lucide-
 import AdminPanelShell from "@/components/AdminPanelShell";
 import SeoMarketingTracker from "@/components/SeoMarketingTracker";
 import SeoSearchConsole from "@/components/SeoSearchConsole";
+import SeoLandingEditor from "@/components/SeoLandingEditor";
 
 type Page = { path: string; title: string; description: string; canonical: string; robots: string; status: number; inSitemap: boolean; issues: string[] };
 type Audit = { checkedAt: string; stagingNoindex: boolean; pages: Page[]; sitemapCount: number; serviceCount: number; realizationCount: number; checks: { label: string; status: "ok" | "warning" | "manual"; detail: string }[] };
@@ -24,7 +25,7 @@ export default function AdminSeoCenter() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
   const [issuesOnly, setIssuesOnly] = useState(false);
-  const [tab, setTab] = useState<"audit" | "keywords" | "gsc" | "tools">("audit");
+  const [tab, setTab] = useState<"audit" | "keywords" | "gsc" | "landing" | "tools">("audit");
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError("");
@@ -56,13 +57,14 @@ export default function AdminSeoCenter() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[["Adresy w sitemap", audit.sitemapCount], ["Usługi w CMS", audit.serviceCount], ["Realizacje z adresem", audit.realizationCount], ["Strony do przeglądu", flagged]].map(([label, count]) => <div key={label} className={panel}><div className="text-xs text-white/50">{label}</div><div className="mt-2 text-3xl font-bold text-[#e0ad31]">{count}</div></div>)}
       </div>
-      <nav className="flex flex-wrap gap-2" aria-label="Sekcje SEO">{([["audit", "Audyt techniczny"], ["keywords", "Local SEO i AI"], ["gsc", "Search Console"], ["tools", "Integracje i narzędzia"]] as const).map(([id, label]) => <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id} className={action + (tab === id ? " bg-[#dca92c]/15" : "")}>{label}</button>)}</nav>
+      <nav className="flex flex-wrap gap-2" aria-label="Sekcje SEO">{([["audit", "Audyt techniczny"], ["keywords", "Local SEO i AI"], ["gsc", "Search Console"], ["landing", "Podstrony SEO"], ["tools", "Integracje i narzędzia"]] as const).map(([id, label]) => <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id} className={action + (tab === id ? " bg-[#dca92c]/15" : "")}>{label}</button>)}</nav>
       {tab === "audit" && <>
         <div className={panel}><h2 className="mb-4 text-lg font-bold">Kontrola podstaw</h2><div className="grid gap-3 md:grid-cols-2">{audit.checks.map(check => <div key={check.label} className="border border-white/10 p-4"><div className="flex flex-wrap justify-between gap-2"><strong>{check.label}</strong><span className={check.status === "ok" ? "text-emerald-300" : "text-[#e0ad31]"}>{check.status === "ok" ? "OK" : check.status === "warning" ? "Do poprawy" : "Ręczna kontrola"}</span></div><p className="mt-2 text-sm text-white/55">{check.detail}</p></div>)}</div></div>
         <div className={panel}><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-bold">Metadane podstron ({visible.length})</h2><label className="flex items-center gap-2 text-sm text-white/70"><input type="checkbox" checked={issuesOnly} onChange={e => setIssuesOnly(e.target.checked)} /> Tylko do przeglądu</label></div><label className="flex items-center gap-2 border border-white/10 px-3 py-2"><Search className="h-4 w-4 text-[#e0ad31]" /><input aria-label="Szukaj podstrony" value={filter} onChange={e => setFilter(e.target.value)} className="w-full bg-transparent text-sm outline-none" placeholder="Szukaj adresu lub tytułu…" /></label><div className="mt-4 overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="text-xs text-white/50"><tr><th className="p-3">Adres i metadane</th><th className="p-3">Robots / sitemap</th><th className="p-3">Uwagi</th></tr></thead><tbody>{visible.map(p => <tr key={p.path} className="border-t border-white/10 align-top"><td className="max-w-md break-words p-3"><a href={p.path} target="_blank" rel="noreferrer" className="font-bold text-[#e0ad31]">{p.path}</a><p className="mt-1">{p.title}</p><p className="mt-1 text-xs text-white/50">{p.description}</p><p className="mt-1 text-xs text-white/40">Canonical: {p.canonical}</p></td><td className="p-3"><div>{p.robots}</div><div className="text-xs text-white/50">Sitemap: {p.inSitemap ? "tak" : "nie"} · HTTP (konfiguracja): {p.status}</div></td><td className="p-3 text-xs">{p.issues.length ? p.issues.join(" · ") : "Brak uwag"}</td></tr>)}</tbody></table>{!visible.length && <p className="p-4 text-white/50">Brak pasujących podstron.</p>}</div></div>
       </>}
       {tab === "keywords" && <SeoMarketingTracker />}
       {tab === "gsc" && <SeoSearchConsole />}
+      {tab === "landing" && <SeoLandingEditor />}
       {tab === "tools" && <div className={panel}><h2 className="flex items-center gap-2 text-lg font-bold"><BarChart3 className="text-[#e0ad31]" /> Narzędzia bez płatnych abonamentów</h2>{resources.map(([name, url, note]) => <div key={name} className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4"><div><strong>{name}</strong><p className="mt-1 text-sm text-white/50">{note}</p></div><a href={url} target="_blank" rel="noreferrer" className={action}>Otwórz <ExternalLink className="h-3 w-3" /></a></div>)}</div>}
     </div>
   </AdminPanelShell>;
