@@ -23,7 +23,7 @@ async function freePort() {
   return port;
 }
 
-async function fixture(t, { noindex = false, robots = "index, follow" } = {}) {
+async function fixture(t, { noindex = false, robots = "index, follow", publicContent = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "glabcio-seo-"));
   const dist = join(root, "dist");
   const data = join(root, "data");
@@ -36,6 +36,21 @@ async function fixture(t, { noindex = false, robots = "index, follow" } = {}) {
     title: 'Gl@bcio & <Test> "$&"', description: 'Opis "test" & <tag> $&', robots
   }}));
   await writeFile(join(data, "realizations.json"), JSON.stringify([{slug: "naprawa-żółć", title: "Test", excerpt: "Opis", createdAt: "2025-01-01", updatedAt: "2026-12-01"}]));
+  if(publicContent){
+    await writeFile(join(data,"site-content.json"),JSON.stringify({
+      seo:{title:"Warsztat testowy",description:"Opis testowego warsztatu.",robots},
+      hero:{titleLine1:"Twój samochód.",titleLine2:"Nasza specjalizacja.",description:"Treść CMS & <script>alert(1)</script>"},
+      business:{phone:"+48 123 456 789",email:"test@example.invalid",street:"Testowa 1",postalCode:"63-400",city:"Ostrów Wielkopolski",hoursWeekdays:"8:00–17:00",hoursSaturday:"8:00–13:00",hoursSunday:"zamknięte"},
+      specialization:{title:"Specjalizacja",brands:[{name:"Peugeot",description:"Obsługa Peugeot"}]},
+      services:{title:"Usługi",items:[{title:"Zapasowa usługa",text:"Opis"}]},
+      about:{title:"O warsztacie",description:"Opis firmy"}
+    }));
+    await writeFile(join(data,"services.json"),JSON.stringify([{title:"Diagnostyka testowa",description:"Opis usługi z CMS",icon:"Wrench"}]));
+    await writeFile(join(data,"ecu-tcu.json"),JSON.stringify({seo:{title:"ECU test z CMS",description:"Opis ECU z CMS"},hero:{titleLine1:"Sterowniki",titleLine2:"ECU TCU",description:"Opis diagnostyki"},services:{title:"Zakres",items:[{title:"Diagnostyka ECU",text:"Informacje"}]},faq:{title:"FAQ",items:[{question:"Co to ECU?",answer:"Sterownik silnika."}]}}));
+    await writeFile(join(data,"realizations.json"),JSON.stringify([{slug:"naprawa-test",title:"Naprawa testowa",excerpt:"Opis naprawy",content:"Treść realizacji",image:"/uploads/test.jpg",createdAt:"2026-01-01"}]));
+    await mkdir(join(dist,"assets"));
+    await writeFile(join(dist,"assets","sample-12345678.js"),"console.log(1)");
+  }
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
   const child = spawn(process.execPath, ["server/serve.mjs"], {
@@ -457,4 +472,34 @@ test("Optimizer and overview endpoints are private and work without external API
  const r=await get(optimizer,{method:"POST",headers,body:JSON.stringify({action:"run"})});assert.equal(r.status,200);
  const data=await r.json();assert.equal(data.result.state,"success");assert.equal(data.reports[0].gscState,"not-configured");assert.equal(data.reports[0].cannibalization.length,0);
  const o=await(await get(overview,{headers})).json();assert.equal(o.gsc.configured,false);assert.equal(o.ai.ready,false);assert.equal(o.indexnow.ready,false);assert.ok(o.optimizer.last);assert.ok(!JSON.stringify(o).includes("fixture-password"));
+});
+
+test("Public core pages expose escaped CMS text and structured data without executing JavaScript",async t=>{
+ const get=await fixture(t,{publicContent:true});
+ const home=await get("/");assert.equal(home.status,200);const html=await home.text();
+ assert.ok(html.includes("<h1>Twój samochód. Nasza specjalizacja.</h1>"));
+ assert.ok(html.includes("Treść CMS &amp; &lt;script&gt;alert(1)&lt;/script&gt;"));
+ assert.ok(!html.includes("<script>alert(1)</script>"));
+ assert.ok(html.includes("Opis usługi z CMS"));
+ assert.ok(html.includes("/realizacje/naprawa-test"));
+ const schema=JSON.parse(html.match(/<script id="seo-server-schema"[^>]*>(.*?)<\/script>/s)[1]);
+ const workshop=schema["@graph"].find(x=>x["@type"]==="AutoRepair");
+ assert.equal(workshop.address.addressLocality,"Ostrów Wielkopolski");assert.equal(workshop.openingHoursSpecification.length,2);
+ assert.equal(workshop.hasOfferCatalog.itemListElement[0].itemOffered.name,"Diagnostyka testowa");
+ const services=await(await get("/uslugi")).text();assert.ok(services.includes("<h1>Kompleksowy zakres usług</h1>"));assert.ok(services.includes("Diagnostyka testowa"));assert.ok(services.includes('"@type":"BreadcrumbList"'));
+ const ecu=await(await get("/ecu-tcu")).text();assert.ok(ecu.includes("<title>ECU test z CMS</title>"));assert.ok(ecu.includes("Co to ECU?"));assert.ok(ecu.includes('"@type":"Service"'));
+ const list=await(await get("/realizacje")).text();assert.ok(list.includes("Naprawa testowa"));
+ const detail=await(await get("/realizacje/naprawa-test")).text();assert.ok(detail.includes("<h1>Naprawa testowa</h1>"));assert.ok(detail.includes("Treść realizacji"));assert.ok(detail.includes('property="og:image" content="https://autoserwisglabcio.pl/uploads/test.jpg"'));assert.ok(!detail.includes('property="og:image:width"'));
+ assert.equal((await get("/realizacje/brak")).status,404);
+ assert.ok(!(await(await get("/admin/seo-center")).text()).includes('id="seo-server-schema"'));
+ assert.match((await get("/assets/sample-12345678.js")).headers.get("cache-control"),/immutable/);
+ assert.equal((await get("/sample.css")).headers.get("cache-control"),null);
+ assert.equal((await get("/")).headers.get("cache-control"),"no-cache");
+});
+test("Server-rendered staging keeps noindex marker for React",async t=>{
+ const get=await fixture(t,{publicContent:true,noindex:true});
+ for(const route of ["/","/ecu-tcu"]){
+  const res=await get(route);assert.match(res.headers.get("x-robots-tag"),/noindex/);
+  const html=await res.text();assert.ok(html.includes('data-seo-noindex="1"'));assert.ok(html.includes('name="robots" content="noindex, nofollow"'));
+ }
 });
