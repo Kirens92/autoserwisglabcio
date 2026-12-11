@@ -6,6 +6,8 @@ import { mkdtemp, mkdir, writeFile, copyFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
+import { generateKeyPairSync, verify } from "node:crypto";
+import { createSearchConsole } from "../server/search-console.mjs";
 
 async function freePort() {
   const socket = createServer();
@@ -32,7 +34,7 @@ async function fixture(t, { noindex = false, robots = "index, follow" } = {}) {
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
   const child = spawn(process.execPath, ["server/serve.mjs"], {
-    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests" },
+    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -171,4 +173,52 @@ test("Marketing tracker validates writes and stores manual observations privatel
   assert.ok(!knowledge.includes("test lokalny"));
   const home = await (await get("/")).text();
   assert.ok(home.includes("Gl@bcio &amp;"));
+});
+
+test("Search Console endpoint is private and gracefully handles missing configuration", async t => {
+  const get = await fixture(t);
+  const endpoint = "/api/admin/seo/search-console";
+  assert.equal((await get(endpoint)).status,401);
+  const login = await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+  const headers = {cookie:login.headers.get("set-cookie").split(";")[0]};
+  const response = await get(endpoint+"?days=28",{headers});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("cache-control"),/no-store/);
+  assert.deepEqual(await response.json(),{configured:false,property:"sc-domain:autoserwisglabcio.pl",state:"not-configured"});
+  assert.equal((await get(endpoint+"?days=100",{headers})).status,400);
+  assert.equal((await get(endpoint,{headers,method:"POST"})).status,405);
+});
+test("Search Console uses read-only signed JWT, aggregate totals and cached mock reports", async () => {
+  const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});
+  const account={type:"service_account",client_email:"fixture@example.invalid",private_key:privateKey.export({type:"pkcs8",format:"pem"}).toString()};
+  const env={GSC_SERVICE_ACCOUNT_JSON_B64:Buffer.from(JSON.stringify(account)).toString("base64")};
+  let calls=0;
+  const api=createSearchConsole({env,now:()=>Date.parse("2026-12-11T20:00:00Z"),request:async (url,options)=>{
+    calls++;
+    if(url==="https://oauth2.googleapis.com/token"){
+      const jwt=options.body.get("assertion");
+      const [head,payload,signature]=jwt.split(".");
+      assert.ok(verify("RSA-SHA256",Buffer.from(head+"."+payload),publicKey,Buffer.from(signature,"base64url")));
+      const claims=JSON.parse(Buffer.from(payload,"base64url").toString());
+      assert.equal(claims.scope,"https://www.googleapis.com/auth/webmasters.readonly");
+      return Response.json({access_token:"fixture-token",expires_in:3600});
+    }
+    assert.ok(url.includes("sc-domain%3Aautoserwisglabcio.pl/searchAnalytics/query"));
+    assert.equal(options.headers.authorization,"Bearer fixture-token");
+    const q=JSON.parse(options.body);
+    assert.equal(q.startDate,"2026-11-11");
+    assert.equal(q.endDate,"2026-12-08");
+    assert.equal(q.dataState,"final");
+    return Response.json({rows:[{keys:q.dimensions.length?["fixture-row"]:[],clicks:q.dimensions.length?2:10,impressions:100,ctr:0.1,position:5}]});
+  }});
+  const [a,b]=await Promise.all([api.report(28),api.report(28)]);
+  assert.equal(calls,5);
+  assert.deepEqual(a,b);
+  assert.equal(a.totals.clicks,10);
+  assert.equal(a.queries[0].clicks,2);
+  assert.equal(a.state,"ready");
+  assert.ok(!JSON.stringify(a).includes("fixture-token"));
+  await api.report(28);
+  assert.equal(calls,5);
+  await assert.rejects(api.report(3),RangeError);
 });
