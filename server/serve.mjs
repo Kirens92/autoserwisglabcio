@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import { readMarketing, updateMarketing } from "./seo-marketing.mjs";
 import { createSearchConsole } from "./search-console.mjs";
 import { readLandingPages, publishedLandingPages, saveLandingPage } from "./seo-landing-pages.mjs";
+import { createAiAutomation } from "./seo-ai-automation.mjs";
 const searchConsole = createSearchConsole();
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -491,6 +492,16 @@ async function googleReviews() {
   };
 }
 
+const aiAutomation = createAiAutomation({
+  dir: DATA_DIR, staging: SEO_NOINDEX,
+  context: async () => {
+    const audit = buildSeoAudit();
+    let gsc = {state:"not-configured",queries:[]};
+    try { gsc = await searchConsole.report(28); } catch { gsc = {state:"unavailable",queries:[]}; }
+    return {pages:audit.pages.length,flagged:audit.pages.filter(p=>p.issues.length).length,sitemapCount:audit.sitemapCount,gscState:gsc.state,queries:gsc.queries||[],links:publishedLandingPages(DATA_DIR).map(p=>"/uslugi/"+p.slug)};
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (SEO_NOINDEX) res.setHeader("x-robots-tag", "noindex, nofollow");
@@ -707,6 +718,26 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (url.pathname === "/api/admin/seo/ai-automation") {
+    const headers = {"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
+    if (!isAdmin(req)) { sendJson(res,401,{message:"Brak dostępu"},headers);return; }
+    if (!["GET","POST"].includes(req.method)) {sendJson(res,405,{message:"Niedozwolona metoda"},{...headers,allow:"GET, POST"});return;}
+    try {
+      if(req.method==="GET"){sendJson(res,200,aiAutomation.status(),headers);return;}
+      if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
+      if(req.headers["sec-fetch-site"]==="cross-site"){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
+      const chunks=[];let size=0;
+      for await(const chunk of req){size+=chunk.length;if(size<=65536)chunks.push(chunk);}
+      if(size>65536){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
+      let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
+      if(input?.action==="enabled"){sendJson(res,200,aiAutomation.setEnabled(input.enabled),headers);return;}
+      if(input?.action==="review"){sendJson(res,200,aiAutomation.review(input.id,input.decision,input.edited),headers);return;}
+      if(input?.action==="run"){const result=await aiAutomation.run();sendJson(res,200,{...aiAutomation.status(),result},headers);return;}
+      sendJson(res,400,{message:"Nieznana operacja"},headers);
+    }catch(error){const status=[400,404,409].includes(error.status)?error.status:500;sendJson(res,status,{message:status===500?"Błąd modułu AI SEO.":error.message},headers);}
+    return;
+  }
+
   if (url.pathname === "/api/admin/seo/audit") {
     const headers = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
     if (!isAdmin(req)) { sendJson(res, 401, { message: "Brak dostępu" }, headers); return; }
@@ -785,5 +816,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
+  aiAutomation.start();
   console.log(`Serwer produkcyjny: http://localhost:${PORT}  (proxy /mw -> ${MW_BASE}/api)`);
 });
