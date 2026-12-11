@@ -1,0 +1,29 @@
+import fs from "node:fs";
+import path from "node:path";
+export function checkConfig(env=process.env,mode="staging"){
+ const results=[];
+ const add=(name,ok,detail)=>results.push({name,ok,detail});
+ const staging=mode==="staging";
+ add("SEO_NOINDEX",staging?env.SEO_NOINDEX==="1":env.SEO_NOINDEX!=="1",staging?"Staging musi blokować indeksowanie.":"Produkcja nie powinna blokować całej witryny.");
+ add("ADMIN_LOGIN",Boolean(env.ADMIN_LOGIN),"Wymagany login administratora.");
+ add("ADMIN_PASSWORD",typeof env.ADMIN_PASSWORD==="string"&&env.ADMIN_PASSWORD.length>=12,"Hasło co najmniej 12 znaków.");
+ add("SESSION_SECRET",typeof env.SESSION_SECRET==="string"&&env.SESSION_SECRET.length>=32,"Losowy sekret co najmniej 32 znaki.");
+ const dir=path.resolve(env.DATA_DIR||"data");
+ let writable=false;try{fs.accessSync(dir,fs.constants.R_OK|fs.constants.W_OK);writable=fs.statSync(dir).isDirectory();}catch{}
+ add("DATA_DIR",writable,"Katalog musi istnieć i być zapisywalny; trwały wolumen sprawdź ręcznie.");
+ if(staging){
+  add("AI_SEO_RUN",env.AI_SEO_RUN!=="1"&&!env.AI_SEO_GEMINI_KEY,"Bez klucza Gemini i bez uruchamiania.");
+  add("INDEXNOW_ENABLED",env.INDEXNOW_ENABLED!=="1"&&!env.INDEXNOW_KEY,"Bez klucza i wysyłki IndexNow.");
+  add("GSC_SERVICE_ACCOUNT_JSON_B64",!env.GSC_SERVICE_ACCOUNT_JSON_B64,"Nie kopiuj danych dostępowych Google.");
+  add("GOOGLE_PLACES_API_KEY",!env.GOOGLE_PLACES_API_KEY,"Nie kopiuj klucza Google Places.");
+ }else{
+  add("AI_SEO_RUN",env.AI_SEO_RUN!=="1"||(env.AI_SEO_FREE_TIER_CONFIRMED==="1"&&Boolean(env.AI_SEO_GEMINI_KEY)),"Wymagana ręczna weryfikacja Free Tier; brak płatnego fallbacku.");
+  add("INDEXNOW_ENABLED",env.INDEXNOW_ENABLED!=="1"||/^[A-Za-z0-9-]{8,128}$/.test(env.INDEXNOW_KEY||""),"Wymagany poprawny klucz, jeśli integracja włączona.");
+  let gscOk=true;if(env.GSC_SERVICE_ACCOUNT_JSON_B64){try{const key=JSON.parse(Buffer.from(env.GSC_SERVICE_ACCOUNT_JSON_B64,"base64").toString("utf8"));gscOk=key.type==="service_account"&&typeof key.client_email==="string"&&typeof key.private_key==="string"&&["sc-domain:autoserwisglabcio.pl","https://autoserwisglabcio.pl/"].includes(env.GSC_PROPERTY||"sc-domain:autoserwisglabcio.pl");}catch{gscOk=false;}}
+  add("GSC",gscOk,"Sprawdzenie formatu klucza i właściwości, nie dostępu do Google.");
+ }
+ return results;
+}
+const mode=process.argv[2]||"staging";
+if(!["staging","production"].includes(mode)){console.error("Use staging or production");process.exitCode=1;}
+else{const results=checkConfig(process.env,mode);for(const row of results)console.log((row.ok?"OK":"FAIL")+" "+row.name+" — "+row.detail);if(results.some(r=>!r.ok))process.exitCode=1;}
