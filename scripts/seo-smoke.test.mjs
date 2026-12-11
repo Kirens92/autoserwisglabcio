@@ -12,6 +12,7 @@ import { createAiAutomation } from "../server/seo-ai-automation.mjs";
 import { saveKnowledge,publicKnowledge } from "../server/seo-knowledge.mjs";
 import { createIndexNow,fingerprint } from "../server/seo-indexnow.mjs";
 import { createSeoMonitor } from "../server/seo-monitor.mjs";
+import { analyzeContent,createContentOptimizer } from "../server/seo-content-optimizer.mjs";
 
 async function freePort() {
   const socket = createServer();
@@ -427,4 +428,33 @@ test("SEO health endpoints are private, IndexNow is off and local scan works wit
  const knowledge=await(await get("/llms.txt")).text();
  assert.ok(knowledge.includes("## Opublikowane poradniki"));
  assert.ok(!knowledge.includes("/uslugi/serwis-peugeot"));
+});
+
+test("Content optimizer reports similar CMS content and real query-page overlap without modifying pages",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"seo-optimizer-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const origin="https://autoserwisglabcio.pl";
+ const body=Array.from({length:40},(_,i)=>"Diagnostyka czujnika numer "+(i+100)+" kontrola napięcia").join(" ");
+ let pages=[{path:"/uslugi/diagnostyka",title:"Diagnostyka silnika Peugeot",description:"Opis diagnostyki",body},{path:"/poradniki/diagnostyka",title:"Diagnostyka silnika Peugeot",description:"Opis poradnika",body}];
+ let time=Date.parse("2026-10-01T04:00:00Z");
+ let gsc={state:"ready",startDate:"2026-09-01",endDate:"2026-09-28",queries:[{key:"wymiana rozrządu",impressions:100,position:9}],pages:[{key:origin+pages[0].path,clicks:2,impressions:100,ctr:.02,position:10}]};
+ const paired={state:"ready",rows:[{key:"diagnostyka peugeot",page:origin+pages[0].path,impressions:30,clicks:1,position:10},{key:"diagnostyka peugeot",page:origin+pages[1].path,impressions:20,clicks:1,position:8},{key:"diagnostyka peugeot",page:"https://other.invalid/",impressions:100,clicks:1,position:1}]};
+ const agent=createContentOptimizer({dir,now:()=>time,context:async()=>({pages,paired,gsc,origin})});
+ assert.equal((await agent.run()).state,"success");
+ let r=agent.status().reports[0];
+ assert.equal(r.duplicates.length,1);assert.equal(r.duplicates[0].bodySimilarity,100);assert.equal(r.cannibalization.length,1);assert.equal(r.cannibalization[0].pages.length,2);assert.equal(r.gaps[0].query,"wymiana rozrządu");assert.ok(r.recommendations.length);
+ assert.equal((await agent.run()).state,"cooldown");
+ time=Date.parse("2026-10-02T04:00:00Z");pages=[{...pages[0],title:"Diagnostyka silnika Peugeot – weryfikacja"},pages[1]];
+ assert.equal((await agent.run()).state,"success");assert.equal(agent.status().changes.length,1);assert.equal(agent.status().reports[0].comparisons.length,0);
+ time=Date.parse("2026-11-05T04:00:00Z");gsc={...gsc,startDate:"2026-10-05",endDate:"2026-11-01",pages:[{...gsc.pages[0],clicks:5}]};
+ await agent.run();r=agent.status().reports[0];assert.equal(r.comparisons.length,1);assert.equal(r.comparisons[0].before.clicks,2);assert.equal(r.comparisons[0].after.clicks,5);
+ assert.equal(pages[0].title,"Diagnostyka silnika Peugeot – weryfikacja");
+});
+test("Optimizer and overview endpoints are private and work without external APIs",async t=>{
+ const get=await fixture(t),optimizer="/api/admin/seo/optimizer",overview="/api/admin/seo/overview";
+ assert.equal((await get(optimizer)).status,401);assert.equal((await get(overview)).status,401);
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+ const r=await get(optimizer,{method:"POST",headers,body:JSON.stringify({action:"run"})});assert.equal(r.status,200);
+ const data=await r.json();assert.equal(data.result.state,"success");assert.equal(data.reports[0].gscState,"not-configured");assert.equal(data.reports[0].cannibalization.length,0);
+ const o=await(await get(overview,{headers})).json();assert.equal(o.gsc.configured,false);assert.equal(o.ai.ready,false);assert.equal(o.indexnow.ready,false);assert.ok(o.optimizer.last);assert.ok(!JSON.stringify(o).includes("fixture-password"));
 });
