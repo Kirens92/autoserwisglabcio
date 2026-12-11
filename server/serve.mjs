@@ -5,6 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { readMarketing, updateMarketing } from "./seo-marketing.mjs";
 import { createSearchConsole } from "./search-console.mjs";
+import { readLandingPages, publishedLandingPages, saveLandingPage } from "./seo-landing-pages.mjs";
 const searchConsole = createSearchConsole();
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -86,7 +87,8 @@ function buildSitemapXml() {
       lastmod: safeLastmod(item.updatedAt || item.createdAt),
     }));
 
-  const entries = [...fixed, ...detailEntries].filter((entry) => entry.path !== "/" || siteContent()?.seo?.robots !== "noindex, follow")
+  const landingEntries = publishedLandingPages(DATA_DIR).map(p => ({ path: "/uslugi/" + p.slug, changefreq: "monthly", priority: "0.8", lastmod: safeLastmod(p.updatedAt) }));
+  const entries = [...fixed, ...detailEntries, ...landingEntries].filter((entry) => entry.path !== "/" || siteContent()?.seo?.robots !== "noindex, follow")
     .map((entry) => {
       const lastmod = entry.lastmod ? `\n    <lastmod>${entry.lastmod}</lastmod>` : "";
       return `  <url>\n    <loc>${xmlEscape(`${SITE_ORIGIN}${entry.path}`)}</loc>${lastmod}\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`;
@@ -118,6 +120,12 @@ function seoForPath(urlPath) {
     };
     const [title, description] = pages[normalized];
     return { canonical, robots: "index, follow", title: title + " | Auto Serwis Gl@bcio", description };
+  }
+
+  if (normalized.startsWith("/uslugi/")) {
+    const page = publishedLandingPages(DATA_DIR).find(p => "/uslugi/" + p.slug === normalized);
+    if (page) return { canonical, robots: "index, follow", title: page.metaTitle, description: page.description };
+    return { canonical, robots: "noindex, follow", status: 404, title: "Nie znaleziono usługi | Auto Serwis Gl@bcio", description: "Nie znaleziono wskazanej usługi." };
   }
 
   if (normalized === "/uslugi") {
@@ -214,6 +222,20 @@ function applySeoToHtml(html, seo) {
   return output;
 }
 
+function landingHtml(page) {
+  const e = xmlEscape;
+  const business = siteContent()?.business || {};
+  const phone = typeof business.phone === "string" ? business.phone : "";
+  const tel = phone.replace(/[^+0-9]/g, "");
+  const image = page.image ? '<img src="' + e(page.image) + '" alt="' + e(page.imageAlt) + '" style="width:100%;max-height:420px;object-fit:cover">' : "";
+  const faq = page.faq.length ? "<section><h2>Najczęstsze pytania</h2>" + page.faq.map(row => "<h3>" + e(row.question) + "</h3><p>" + e(row.answer) + "</p>").join("") + "</section>" : "";
+  const known = realizations();
+  const related = page.related.filter(slug => known.some(r => r?.slug === slug));
+  const links = related.length ? "<section><h2>Powiązane realizacje</h2><ul>" + related.map(slug => '<li><a href="/realizacje/' + encodeURIComponent(slug) + '">' + e(known.find(r=>r.slug===slug)?.title || slug) + "</a></li>").join("") + "</ul></section>" : "";
+  const schema = JSON.stringify({"@context":"https://schema.org","@type":"Service",name:page.title,description:page.description,url:SITE_ORIGIN+"/uslugi/"+page.slug,provider:{"@type":"AutoRepair",name:"Auto Serwis Gl@bcio",url:SITE_ORIGIN+"/"}}).replaceAll("<","\\u003c");
+  return '<main style="max-width:900px;margin:auto;padding:32px;color:#eee;background:#0a0a0a"><nav><a href="/" style="color:#e0ad31">Strona główna</a> / <a href="/uslugi" style="color:#e0ad31">Usługi</a></nav><h1>' + e(page.title) + '</h1><p>' + e(page.intro) + '</p>' + image + '<section><h2>Zakres i informacje</h2>' + page.body.split(/\n+/).filter(Boolean).map(p=>"<p>"+e(p)+"</p>").join("") + "</section>" + faq + links + '<section><h2>Kontakt</h2><p>Auto Serwis Gl@bcio · ' + e([business.street,business.postalCode,business.city].filter(v=>typeof v==="string").join(", ")) + '</p>' + (tel ? '<a href="tel:'+e(tel)+'">'+e(phone)+'</a>' : '') + '<p><a href="/">Przejdź do strony warsztatu</a></p></section><script type="application/ld+json">'+schema+"</script></main>";
+}
+
 function serveStatic(req, res) {
   const rawPath = new URL(req.url, "http://localhost").pathname;
   let urlPath;
@@ -236,7 +258,11 @@ function serveStatic(req, res) {
     if (path.basename(filePath) === "index.html") {
       const seo = seoForPath(rawPath);
       if (SEO_NOINDEX) seo.robots = "noindex, nofollow";
-      const html = applySeoToHtml(data.toString("utf8"), seo);
+      let html = applySeoToHtml(data.toString("utf8"), seo);
+      if (seo.status !== 404 && rawPath.startsWith("/uslugi/")) {
+        const page = publishedLandingPages(DATA_DIR).find(p => "/uslugi/" + p.slug === rawPath.replace(/\/+$/, ""));
+        if (page) html = html.replace(/<div\s+id="root">\s*<\/div>/i, () => '<div id="root">' + landingHtml(page) + '</div>');
+      }
       res.writeHead(seo.status || 200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", ...(seo.robots.includes("noindex") ? { "x-robots-tag": seo.robots } : {}) });
       res.end(html);
       return;
@@ -339,7 +365,7 @@ function buildSeoAudit() {
   const business = config?.business || {};
   const records = realizations();
   const slugs = Array.isArray(records) ? records.filter(item => typeof item?.slug === "string" && item.slug.trim()).map(item => item.slug) : [];
-  const paths = [...new Set(["/", "/uslugi", "/ecu-tcu", "/partnerzy", "/realizacje", "/regulamin", "/polityka-prywatnosci", "/polityka-cookies", ...slugs.map(slug => "/realizacje/" + encodeURIComponent(slug))])];
+  const paths = [...new Set(["/", "/uslugi", "/ecu-tcu", "/partnerzy", "/realizacje", "/regulamin", "/polityka-prywatnosci", "/polityka-cookies", ...slugs.map(slug => "/realizacje/" + encodeURIComponent(slug)), ...publishedLandingPages(DATA_DIR).map(p => "/uslugi/" + p.slug)])];
   const sitemap = buildSitemapXml();
   const pages = paths.map(route => {
     const seo = seoForPath(route);
@@ -644,6 +670,40 @@ const server = http.createServer(async (req, res) => {
       const message = error.upstreamStatus === 403 ? "Brak dostępu do usługi Google Search Console. Sprawdź uprawnienia konta i włączenie API." : error.upstreamStatus === 429 ? "Limit zapytań Google. Spróbuj później." : "Nie udało się pobrać danych. Sprawdź konfigurację konta i dostępność API.";
       sendJson(res, 502, { message }, headers);
     }
+    return;
+  }
+
+  if (url.pathname === "/api/seo/landing-pages" && req.method === "GET") {
+    const pages = publishedLandingPages(DATA_DIR);
+    const slug = url.searchParams.get("slug");
+    const headers = { "cache-control": "no-store" };
+    if (slug !== null) {
+      const page = pages.find(p => p.slug === slug);
+      if (!page) { sendJson(res, 404, { message: "Nie znaleziono usługi" }, headers); return; }
+      const records = realizations();
+      const related = page.related.flatMap(s => { const r = records.find(item => item?.slug === s); return r ? [{ slug:s, title:String(r.title || s) }] : []; });
+      sendJson(res, 200, { ...page, related }, headers);
+    } else sendJson(res, 200, pages.map(p => ({ slug:p.slug,title:p.title,intro:p.intro,image:p.image,imageAlt:p.imageAlt })), headers);
+    return;
+  }
+
+  if (url.pathname === "/api/admin/seo/landing-pages") {
+    const headers = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
+    if (!isAdmin(req)) { sendJson(res, 401, { message: "Brak dostępu" }, headers); return; }
+    if (!["GET","POST"].includes(req.method)) { sendJson(res, 405, { message: "Niedozwolona metoda" }, {...headers,allow:"GET, POST"}); return; }
+    try {
+      const records = realizations();
+      const choices = records.filter(r=>typeof r?.slug==="string").map(r=>({slug:r.slug,title:String(r.title||r.slug)}));
+      if (req.method === "GET") { sendJson(res,200,{pages:readLandingPages(DATA_DIR),realizations:choices},headers);return; }
+      if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] || "")) { sendJson(res,415,{message:"Wymagany JSON"},headers);return; }
+      if (req.headers["sec-fetch-site"] === "cross-site") { sendJson(res,403,{message:"Niedozwolone źródło"},headers);return; }
+      const chunks=[];let size=0;
+      for await (const chunk of req) { size+=chunk.length;if(size<=65536)chunks.push(chunk); }
+      if(size>65536){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
+      let input;
+      try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
+      sendJson(res,200,{pages:saveLandingPage(DATA_DIR,input,choices.map(r=>r.slug)),realizations:choices},headers);
+    }catch(error){const status=[400,409].includes(error.status)?error.status:500;sendJson(res,status,{message:status===500?"Nie udało się odczytać lub zapisać podstron.":error.message},headers);}
     return;
   }
 
