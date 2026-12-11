@@ -9,6 +9,7 @@ import { createServer } from "node:net";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { createSearchConsole } from "../server/search-console.mjs";
 import { createAiAutomation } from "../server/seo-ai-automation.mjs";
+import { saveKnowledge,publicKnowledge } from "../server/seo-knowledge.mjs";
 
 async function freePort() {
   const socket = createServer();
@@ -319,4 +320,47 @@ test("AI scheduler observes Warsaw time, persists daily reservation and validate
   assert.equal((await quota.run()).state,"quota");
   assert.equal((await quota.run()).state,"daily-limit");
   assert.equal(calls,2);
+});
+
+test("Knowledge center exposes only approved articles after their scheduled date", async t=>{
+ const get=await fixture(t);
+ const admin="/api/admin/seo/knowledge",pub="/api/seo/knowledge",route="/poradniki/test-poradnik";
+ assert.equal((await get(admin)).status,401);
+ assert.equal((await get(admin,{method:"POST"})).status,401);
+ assert.deepEqual(await(await get(pub)).json(),[]);
+ assert.equal((await get(route)).status,404);
+ assert.match((await get("/poradniki")).headers.get("x-robots-tag"),/noindex/);
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+ const post=payload=>get(admin,{method:"POST",headers,body:JSON.stringify(payload)});
+ const page={slug:"test-poradnik",sourceId:"",title:"Test poradnika",metaTitle:"Poradnik testowy",description:"Opis testowego poradnika dla kierowców, który można odczytać z HTML.",body:"## Nagłówek testowy\n"+"Treść poradnika testowego. ".repeat(30)+"<script>alert(1)</script>",category:"Diagnostyka",author:"Auto Serwis Gl@bcio",image:"",imageAlt:"",tags:["diagnostyka"],faq:[{question:"Pytanie testowe?",answer:"Odpowiedź."}],links:["/uslugi"],status:"draft",updatedAt:null};
+ assert.equal((await post({...page,sourceId:"unreviewed"})).status,400);
+ assert.equal((await post({...page,status:"published"})).status,400);
+ assert.equal((await post({...page,links:["https://evil.invalid"]})).status,400);
+ let saved=await post(page);assert.equal(saved.status,200);let article=(await saved.json()).articles[0];
+ assert.equal((await get(route)).status,404);
+ assert.ok(!(await(await get("/sitemap.xml")).text()).includes(route));
+ saved=await post({...article,status:"published",confirmed:true,publishAt:"2099-01-01T04:00:00Z"});assert.equal(saved.status,200);article=(await saved.json()).articles[0];
+ assert.equal((await get(route)).status,404);
+ assert.deepEqual(await(await get(pub)).json(),[]);
+ saved=await post({...article,status:"published",confirmed:true,publishAt:"2026-01-01T04:00:00Z"});assert.equal(saved.status,200);article=(await saved.json()).articles[0];
+ const response=await get(route);assert.equal(response.status,200);
+ const html=await response.text();assert.ok(html.includes("<h1>Test poradnika</h1>"));assert.ok(html.includes("<h2>Nagłówek testowy</h2>"));assert.ok(html.includes('"@type":"Article"'));assert.ok(html.includes("&lt;script&gt;"));assert.ok(!html.includes("<script>alert(1)</script>"));
+ const detail=await(await get(pub+"?slug="+article.slug)).json();assert.ok(!("sourceId" in detail));assert.ok(!("status" in detail));assert.equal(detail.author,"Auto Serwis Gl@bcio");
+ assert.ok((await(await get("/sitemap.xml")).text()).includes(route));
+ assert.ok((await(await get("/poradniki")).text()).includes(route));
+ assert.equal((await post({...article,status:"draft"})).status,200);
+ assert.equal((await get(route)).status,404);
+ assert.equal((await get("/")).status,200);
+ assert.equal((await get("/uslugi")).status,200);
+});
+test("Knowledge storage imports a reviewed AI draft once and respects publication time",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"seo-knowledge-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const start=Date.parse("2026-12-01T03:00:00Z");
+ const source={id:"reviewed-1",status:"reviewed"};
+ const page={slug:"article",sourceId:source.id,title:"Przykład",metaTitle:"Przykład",description:"Długi opis przykładowego artykułu do testu publikacji.",body:"Treść do testu. ".repeat(40),category:"Mechanika",author:"Auto Serwis Gl@bcio",image:"",imageAlt:"",tags:[],faq:[],links:[],status:"published",confirmed:true,publishAt:"2026-12-02T03:00:00Z"};
+ saveKnowledge(dir,page,{reviewed:[source],now:start});
+ assert.equal(publicKnowledge(dir,start).length,0);
+ assert.equal(publicKnowledge(dir,start+86400000).length,1);
+ assert.throws(()=>saveKnowledge(dir,{...page,slug:"duplicate"},{reviewed:[source],now:start}),/wykorzystany/);
 });
