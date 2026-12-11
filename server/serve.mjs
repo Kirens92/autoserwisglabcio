@@ -324,12 +324,20 @@ function sign(value) {
   return crypto.createHmac("sha256", SESSION_SECRET).update(value).digest("base64url");
 }
 
+function trustedSeoWrite(req) {
+  if(req.headers["sec-fetch-site"]==="cross-site")return false;
+  const origin=req.headers.origin;
+  if(!origin)return true;
+  try {const value=new URL(origin);return ["http:","https:"].includes(value.protocol)&&value.host===req.headers.host;}catch{return false;}
+}
+
 function isAdmin(req) {
   const token = getCookie(req, "admin_session");
   if (!token || !SESSION_SECRET) return false;
-  const [expires, signature] = token.split(".");
-  const expected = expires ? sign(expires) : "";
-  return Boolean(expires && signature && Number(expires) > Date.now() && signature.length === expected.length && crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected)));
+  const match=/^(\d{1,16})\.([A-Za-z0-9_-]{43})$/.exec(token);
+  if(!match)return false;
+  const [,expires,signature]=match;
+  return Number(expires)>Date.now()&&crypto.timingSafeEqual(Buffer.from(signature,"ascii"),Buffer.from(sign(expires),"ascii"));
 }
 
 function readJsonFile(file, fallback) {
@@ -740,7 +748,7 @@ const server = http.createServer(async (req, res) => {
       if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] || "")) {
         sendJson(res, 415, { message: "Wymagany JSON" }, headers); return;
       }
-      if (req.headers["sec-fetch-site"] === "cross-site") { sendJson(res, 403, { message: "Niedozwolone źródło" }, headers); return; }
+      if (!trustedSeoWrite(req)) { sendJson(res, 403, { message: "Niedozwolone źródło" }, headers); return; }
       const chunks = [];
       let size = 0;
       for await (const chunk of req) {
@@ -795,7 +803,7 @@ const server = http.createServer(async (req, res) => {
       const choices = records.filter(r=>typeof r?.slug==="string").map(r=>({slug:r.slug,title:String(r.title||r.slug)}));
       if (req.method === "GET") { sendJson(res,200,{pages:readLandingPages(DATA_DIR),realizations:choices},headers);return; }
       if (!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] || "")) { sendJson(res,415,{message:"Wymagany JSON"},headers);return; }
-      if (req.headers["sec-fetch-site"] === "cross-site") { sendJson(res,403,{message:"Niedozwolone źródło"},headers);return; }
+      if (!trustedSeoWrite(req)) { sendJson(res,403,{message:"Niedozwolone źródło"},headers);return; }
       const chunks=[];let size=0;
       for await (const chunk of req) { size+=chunk.length;if(size<=65536)chunks.push(chunk); }
       if(size>65536){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
@@ -822,7 +830,7 @@ const server = http.createServer(async (req, res) => {
       const response=articles=>({articles,reviewed,categories,allowedLinks});
       if(req.method==="GET"){sendJson(res,200,response(readKnowledge(DATA_DIR)),headers);return;}
       if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
-      if(req.headers["sec-fetch-site"]==="cross-site"){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
+      if(!trustedSeoWrite(req)){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
       const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size<=65536)chunks.push(chunk);}
       if(size>65536){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
       let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
@@ -838,7 +846,7 @@ const server = http.createServer(async (req, res) => {
     try {
       if(req.method==="GET"){sendJson(res,200,aiAutomation.status(),headers);return;}
       if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
-      if(req.headers["sec-fetch-site"]==="cross-site"){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
+      if(!trustedSeoWrite(req)){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
       const chunks=[];let size=0;
       for await(const chunk of req){size+=chunk.length;if(size<=65536)chunks.push(chunk);}
       if(size>65536){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
@@ -860,7 +868,7 @@ const server = http.createServer(async (req, res) => {
     try{
       if(req.method==="GET"){sendJson(res,200,module.status(),headers);return;}
       if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
-      if(req.headers["sec-fetch-site"]==="cross-site"){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
+      if(!trustedSeoWrite(req)){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
       const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size<=2048)chunks.push(chunk);}
       if(size>2048){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
       let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
