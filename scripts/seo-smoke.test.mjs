@@ -32,7 +32,7 @@ async function fixture(t, { noindex = false, robots = "index, follow" } = {}) {
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
   const child = spawn(process.execPath, ["server/serve.mjs"], {
-    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0" },
+    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests" },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -44,7 +44,7 @@ async function fixture(t, { noindex = false, robots = "index, follow" } = {}) {
     await rm(root, { recursive: true, force: true });
   });
   for (let i = 0; i < 80; i++) {
-    try { await fetch(base + "/"); return path => fetch(base + path, { redirect: "manual" }); } catch {}
+    try { await fetch(base + "/"); return (path, options = {}) => fetch(base + path, { redirect: "manual", ...options }); } catch {}
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   throw new Error("Server did not start");
@@ -100,4 +100,32 @@ test("Staging SEO_NOINDEX protects pages and AI knowledge endpoint", async t => 
     const response = await get(path);
     assert.match(response.headers.get("x-robots-tag"), /noindex/, path);
   }
+});
+
+test("SEO Center audit is private, read-only and uses actual CMS configuration", async t => {
+  const get = await fixture(t);
+  const anonymous = await get("/api/admin/seo/audit");
+  assert.equal(anonymous.status, 401);
+  assert.match(anonymous.headers.get("cache-control"), /no-store/);
+  const login = await get("/api/admin/login", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({login: "seo-test", password: "fixture-password"})});
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const headers = {cookie};
+  const response = await get("/api/admin/seo/audit", {headers});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("x-robots-tag"), /noindex/);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  const audit = await response.json();
+  assert.equal(audit.pages.length, 9);
+  assert.equal(audit.sitemapCount, 9);
+  assert.equal(audit.realizationCount, 1);
+  assert.equal(audit.pages[0].robots, "index, follow");
+  assert.ok(audit.pages[0].title.includes("Gl@bcio & <Test>"));
+  assert.ok(audit.pages.some(p => p.path === "/partnerzy" && p.inSitemap));
+  assert.ok(audit.checks.some(c => c.status === "manual"));
+  assert.ok(!JSON.stringify(audit).includes("fixture-secret"));
+  assert.equal((await get("/api/admin/seo/audit", {method:"POST", headers})).status, 405);
+  const page = await get("/admin/seo-center");
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("x-robots-tag"), /noindex/);
 });
