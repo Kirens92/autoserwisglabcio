@@ -10,6 +10,7 @@ import { createAiAutomation } from "./seo-ai-automation.mjs";
 import { readKnowledge, publicKnowledge, saveKnowledge, knowledgeHtml, categories } from "./seo-knowledge.mjs";
 import { createIndexNow, fingerprint } from "./seo-indexnow.mjs";
 import { createSeoMonitor } from "./seo-monitor.mjs";
+import { createContentOptimizer } from "./seo-content-optimizer.mjs";
 const searchConsole = createSearchConsole();
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -543,6 +544,23 @@ const seoMonitor=createSeoMonitor({
   return {audit,gsc,articles:publicKnowledge(DATA_DIR),allowedLinks:knowledgeLinks(),services:publishedLandingPages(DATA_DIR).map(p=>({path:"/uslugi/"+p.slug,title:p.title}))};
  }
 });
+const contentOptimizer=createContentOptimizer({
+ dir:DATA_DIR,
+ context:async()=>{
+  const audit=buildSeoAudit();
+  const bodies=new Map([
+   ...publishedLandingPages(DATA_DIR).map(p=>["/uslugi/"+p.slug,p.intro+"\n"+p.body]),
+   ...publicKnowledge(DATA_DIR).map(p=>["/poradniki/"+p.slug,p.body]),
+   ...realizations().filter(r=>typeof r?.slug==="string").map(r=>["/realizacje/"+encodeURIComponent(r.slug),[r.excerpt,r.description,r.content].filter(v=>typeof v==="string").join("\n")])
+  ]);
+  let gsc={state:SEO_NOINDEX?"staging-disabled":"not-configured",queries:[]},paired={state:gsc.state,rows:[]};
+  if(!SEO_NOINDEX){
+   try{gsc=await searchConsole.report(28);}catch{gsc={state:"unavailable",queries:[]};}
+   try{paired=await searchConsole.queryPages();}catch{paired={state:"unavailable",rows:[]};}
+  }
+  return {origin:SITE_ORIGIN,pages:audit.pages.filter(p=>p.status===200&&(SEO_NOINDEX||!p.robots.includes("noindex"))).map(p=>({path:p.path,title:p.title,description:p.description,body:bodies.get(p.path)||""})),gsc,paired};
+ }
+});
 const aiAutomation = createAiAutomation({
   dir: DATA_DIR, staging: SEO_NOINDEX,
   context: async () => {
@@ -817,11 +835,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if(["/api/admin/seo/indexnow","/api/admin/seo/health"].includes(url.pathname)){
+  if(["/api/admin/seo/indexnow","/api/admin/seo/health","/api/admin/seo/optimizer"].includes(url.pathname)){
     const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
     if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
     if(!["GET","POST"].includes(req.method)){sendJson(res,405,{message:"Niedozwolona metoda"},{...headers,allow:"GET, POST"});return;}
-    const indexing=url.pathname.endsWith("/indexnow"),module=indexing?indexNow:seoMonitor;
+    const indexing=url.pathname.endsWith("/indexnow"),optimizing=url.pathname.endsWith("/optimizer"),module=indexing?indexNow:optimizing?contentOptimizer:seoMonitor;
     try{
       if(req.method==="GET"){sendJson(res,200,module.status(),headers);return;}
       if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
@@ -830,10 +848,25 @@ const server = http.createServer(async (req, res) => {
       if(size>2048){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
       let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
       if(!["run","initial"].includes(input?.action)||(!indexing&&input.action==="initial")){sendJson(res,400,{message:"Nieznana operacja"},headers);return;}
-      const result=indexing?await indexNow.tick({initial:input.action==="initial"}):await seoMonitor.run();
+      const result=indexing?await indexNow.tick({initial:input.action==="initial"}):await module.run();
       sendJson(res,200,{...module.status(),result},headers);
     }catch{sendJson(res,500,{message:"Nie udało się wykonać zadania SEO."},headers);}
     return;
+  }
+
+  if(url.pathname==="/api/admin/seo/overview"){
+    const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
+    if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
+    if(req.method!=="GET"){sendJson(res,405,{message:"Niedozwolona metoda"},{...headers,allow:"GET"});return;}
+    const safe=fn=>{try{return fn();}catch{return {error:true};}};
+    sendJson(res,200,{
+      ai:safe(()=>{const a=aiAutomation.status();return {ready:a.ready,enabled:a.config.enabled,waiting:a.drafts.filter(d=>d.status==="draft").length,last:a.attempts[0]?.state||null};}),
+      knowledge:safe(()=>({public:publicKnowledge(DATA_DIR).length,drafts:readKnowledge(DATA_DIR).filter(a=>a.status==="draft").length})),
+      indexnow:safe(()=>{const a=indexNow.status();return {ready:a.ready,queued:a.queue.length,last:a.history[0]?.state||null};}),
+      monitor:safe(()=>{const a=seoMonitor.status();return {enabled:a.enabled,last:a.reports[0]?.at||null};}),
+      optimizer:safe(()=>{const a=contentOptimizer.status();return {last:a.reports[0]?.at||null,recommendations:a.reports[0]?.recommendations.length||0};}),
+      gsc:{configured:!SEO_NOINDEX&&searchConsole.status().configured},staging:SEO_NOINDEX
+    },headers);return;
   }
 
   if (url.pathname === "/api/admin/seo/audit") {
