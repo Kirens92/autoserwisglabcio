@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { readMarketing, updateMarketing } from "./seo-marketing.mjs";
+import { createSearchConsole } from "./search-console.mjs";
+const searchConsole = createSearchConsole();
 
 const PORT = Number(process.env.PORT) || 3000;
 const MW_BASE = "https://app.motowarsztat.pl";
@@ -626,6 +628,21 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, updateMarketing(DATA_DIR, input), headers);
     } catch (error) {
       sendJson(res, error.status === 400 ? 400 : 500, { message: error.status === 400 ? error.message : "Nie udało się odczytać lub zapisać danych marketingowych." }, headers);
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/admin/seo/search-console") {
+    const headers = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
+    if (!isAdmin(req)) { sendJson(res, 401, { message: "Brak dostępu" }, headers); return; }
+    if (req.method !== "GET") { sendJson(res, 405, { message: "Niedozwolona metoda" }, { ...headers, allow: "GET" }); return; }
+    const days = Number(url.searchParams.get("days") || "28");
+    if (![7, 28, 90].includes(days)) { sendJson(res, 400, { message: "Nieprawidłowy okres." }, headers); return; }
+    if (SEO_NOINDEX) { sendJson(res, 200, { configured: false, state: "staging-disabled" }, headers); return; }
+    try { sendJson(res, 200, await searchConsole.report(days), headers); }
+    catch (error) {
+      const message = error.upstreamStatus === 403 ? "Brak dostępu do usługi Google Search Console. Sprawdź uprawnienia konta i włączenie API." : error.upstreamStatus === 429 ? "Limit zapytań Google. Spróbuj później." : "Nie udało się pobrać danych. Sprawdź konfigurację konta i dostępność API.";
+      sendJson(res, 502, { message }, headers);
     }
     return;
   }
