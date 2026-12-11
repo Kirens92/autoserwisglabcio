@@ -1,20 +1,21 @@
+import { lazy, Suspense } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import NotFound from "./pages/NotFound";
-import Admin from "./pages/Admin";
-import AdminDashboard from "./pages/AdminDashboard";
-import AdminEcuTcu from "./pages/AdminEcuTcu";
-import AdminGoogleReviews from "./pages/AdminGoogleReviews";
-import AdminSettings from "./pages/AdminSettings";
-import AdminPartners from "./pages/AdminPartners";
+const Admin = lazy(() => import("./pages/Admin"));
+const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+const AdminEcuTcu = lazy(() => import("./pages/AdminEcuTcu"));
+const AdminGoogleReviews = lazy(() => import("./pages/AdminGoogleReviews"));
+const AdminSettings = lazy(() => import("./pages/AdminSettings"));
+const AdminPartners = lazy(() => import("./pages/AdminPartners"));
 import Realizations from "./pages/Realizations";
 import RealizationDetail from "./pages/RealizationDetail";
-import AdminRealizations from "./pages/AdminRealizations";
-import AdminSiteContent from "./pages/AdminSiteContent";
-import AdminSeoCenter from "./pages/AdminSeoCenter";
+const AdminRealizations = lazy(() => import("./pages/AdminRealizations"));
+const AdminSiteContent = lazy(() => import("./pages/AdminSiteContent"));
+const AdminSeoCenter = lazy(() => import("./pages/AdminSeoCenter"));
 import ServicesPage from "./pages/ServicesPage";
 import ServiceLandingPage from "./pages/ServiceLandingPage";
 import KnowledgePage from "./pages/KnowledgePage";
@@ -37,6 +38,7 @@ const App = () => (
       <Sonner />
       <BrowserRouter>
         <AssistantWidget />
+        <Suspense fallback={<div role="status" className="min-h-screen bg-[#0a0a0a] p-8 text-white">Ładowanie panelu…</div>}>
         <Routes>
           {/* Nowy wygląd jest jedyną stroną główną serwisu. */}
           <Route path="/" element={<NewHomepage />} />
@@ -69,6 +71,7 @@ const App = () => (
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
         </Routes>
+        </Suspense>
         <SiteLegalFooter />
         <CookieConsent />
       </BrowserRouter>
