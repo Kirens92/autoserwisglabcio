@@ -44,7 +44,7 @@ export function createSearchConsole({ env = process.env, request = globalThis.fe
     if (result.rows !== undefined && !Array.isArray(result.rows)) throw new Error("Invalid report");
     return (result.rows || []).map(row => {
       const metric = key => { if (!Number.isFinite(row[key]) || row[key] < 0) throw new Error("Invalid metric"); return row[key]; };
-      return { key: typeof row.keys?.[0] === "string" ? row.keys[0] : "", clicks: metric("clicks"), impressions: metric("impressions"), ctr: metric("ctr"), position: metric("position") };
+      return { key: typeof row.keys?.[0] === "string" ? row.keys[0] : "", ...(dimensions.length===2?{page:typeof row.keys?.[1]==="string"?row.keys[1]:""}:{}), clicks: metric("clicks"), impressions: metric("impressions"), ctr: metric("ctr"), position: metric("position") };
     });
   }
   async function report(days) {
@@ -74,5 +74,19 @@ export function createSearchConsole({ env = process.env, request = globalThis.fe
     pending.set(days, task);
     try { return await task; } finally { pending.delete(days); }
   }
-  return { status, report };
+  let pairedCache=null, pairedPending=null;
+  async function queryPages(){
+    if(!configured)return {...status(),state:"not-configured",rows:[]};
+    if(pairedCache&&pairedCache.until>now())return pairedCache.value;
+    if(pairedPending)return pairedPending;
+    pairedPending=(async()=>{
+      const base=await report(28);
+      const access=await getToken();
+      const rows=await query(access,base.startDate,base.endDate,["query","page"],1000);
+      const value={state:"ready",startDate:base.startDate,endDate:base.endDate,rows};
+      pairedCache={value,until:now()+15*60000};return value;
+    })();
+    try{return await pairedPending;}finally{pairedPending=null;}
+  }
+  return { status, report, queryPages };
 }
