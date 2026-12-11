@@ -17,11 +17,12 @@ export function createIndexNow({dir,env=process.env,staging=false,now=Date.now,r
   const s=read(),known=new Map(s.known.map(x=>[x.path,x.hash])),next=new Map(current.map(x=>[x.path,x.hash]));
   const queue=new Map(s.queue.map(x=>[x.path,x]));
   function add(p,kind){queue.set(p,{path:p,kind,queuedAt:new Date(now()).toISOString()});}
-  if(s.initialized||initial){for(const [p,h] of next)if(known.get(p)!==h)add(p,known.has(p)?"updated":"new");for(const p of known.keys())if(!next.has(p))add(p,"removed");}
+  if(s.initialized||initial){for(const [p,h] of next)if(known.get(p)!==h||(initial&&!s.initialQueued))add(p,known.has(p)?"updated":"new");for(const p of known.keys())if(!next.has(p))add(p,"removed");}
+  if(initial)s.initialQueued=true;
   if(queue.size>3000)throw Error("IndexNow queue limit");
   s.known=[...next].map(([path,hash])=>({path,hash}));s.queue=[...queue.values()];s.initialized=true;write(s);return s;
  }
- function status(){const s=read();return {ready:ready(),staging,initialized:s.initialized,knownCount:s.known.length,queue:s.queue,history:s.history.slice(-30).reverse(),nextAttempt:s.nextAttempt||0,busy};}
+ function status(){const s=read();return {ready:ready(),staging,initialized:s.initialized,initialQueued:Boolean(s.initialQueued),knownCount:s.known.length,queue:s.queue,history:s.history.slice(-30).reverse(),nextAttempt:s.nextAttempt||0,busy};}
  function keyForPath(p){return ready()&&p==="/"+key+".txt"?key:null;}
  async function tick({initial=false}={}){
   if(!ready())return {state:"disabled"};
