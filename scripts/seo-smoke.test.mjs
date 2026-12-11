@@ -13,6 +13,9 @@ import { saveKnowledge,publicKnowledge } from "../server/seo-knowledge.mjs";
 import { createIndexNow,fingerprint } from "../server/seo-indexnow.mjs";
 import { createSeoMonitor } from "../server/seo-monitor.mjs";
 import { analyzeContent,createContentOptimizer } from "../server/seo-content-optimizer.mjs";
+import { backup,verifyBackup,restore } from "./seo-backup.mjs";
+import { checkConfig } from "./seo-preflight.mjs";
+import { readFile,symlink } from "node:fs/promises";
 
 async function freePort() {
   const socket = createServer();
@@ -502,4 +505,40 @@ test("Server-rendered staging keeps noindex marker for React",async t=>{
   const res=await get(route);assert.match(res.headers.get("x-robots-tag"),/noindex/);
   const html=await res.text();assert.ok(html.includes('data-seo-noindex="1"'));assert.ok(html.includes('name="robots" content="noindex, nofollow"'));
  }
+});
+
+test("Release backup verifies all data and refuses overwriting or corrupted copies",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"seo-backup-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const data=join(dir,"data"),dest=join(dir,"backup"),restored=join(dir,"restored");
+ await mkdir(join(data,"uploads"),{recursive:true});await writeFile(join(data,"site-content.json"),'{"seo":{"robots":"index, follow"}}');await writeFile(join(data,"uploads","sample.png"),Buffer.from([1,2,3]));
+ const manifest=backup(data,dest);assert.equal(manifest.files.length,2);
+ assert.deepEqual(verifyBackup(dest),manifest);assert.throws(()=>restore(dest,data),/new directory/);
+ restore(dest,restored);assert.deepEqual(await readFile(join(restored,"uploads","sample.png")),Buffer.from([1,2,3]));
+ assert.throws(()=>backup(data,join(data,"nested")),/new directory/);
+ await writeFile(join(dest,"data","site-content.json"),"corrupt");
+ assert.throws(()=>verifyBackup(dest),/checksum/);assert.throws(()=>restore(dest,join(dir,"bad")),/checksum/);
+ await symlink(join(data,"site-content.json"),join(data,"link"));assert.throws(()=>backup(data,join(dir,"symlink-copy")),/Unsupported/);
+});
+test("Preflight flags unsafe staging configuration without exposing credentials",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"seo-preflight-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={DATA_DIR:dir,SEO_NOINDEX:"1",ADMIN_LOGIN:"test",ADMIN_PASSWORD:"fixture-password",SESSION_SECRET:"x".repeat(32)};
+ assert.ok(checkConfig(env,"staging").every(r=>r.ok));
+ const bad=checkConfig({...env,AI_SEO_RUN:"1",AI_SEO_GEMINI_KEY:"secret-fixture",INDEXNOW_ENABLED:"1",GSC_SERVICE_ACCOUNT_JSON_B64:"bad"},"staging");
+ assert.ok(bad.some(r=>!r.ok&&r.name==="AI_SEO_RUN"));assert.ok(bad.some(r=>!r.ok&&r.name==="INDEXNOW_ENABLED"));assert.ok(!JSON.stringify(bad).includes("secret-fixture"));
+});
+test("SEO API matrix rejects anonymous access, malformed cookies and cross-origin writes",async t=>{
+ const get=await fixture(t);
+ const routes=["audit","marketing","search-console","landing-pages","ai-automation","knowledge","indexnow","health","optimizer","overview"];
+ for(const route of routes){
+  const endpoint="/api/admin/seo/"+route;
+  assert.equal((await get(endpoint)).status,401);
+  assert.equal((await get(endpoint,{headers:{cookie:"admin_session=9999999999999."+"a".repeat(42)+"é"}})).status,401);
+  assert.equal((await get(endpoint,{method:"POST"})).status,401);
+ }
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json",origin:"https://other.invalid"};
+ for(const route of ["marketing","landing-pages","ai-automation","knowledge","indexnow","health","optimizer"]){
+  const r=await get("/api/admin/seo/"+route,{method:"POST",headers,body:"{}"});assert.equal(r.status,403,route);
+ }
+ assert.equal((await get("/")).status,200);
 });
