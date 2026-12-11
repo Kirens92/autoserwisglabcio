@@ -20,3 +20,7 @@ W razie regresji wdroż ponownie poprzedni zapisany commit/obraz Coolify. Nie us
 ## Zakres dalszych prac
 
 Osobne zadania: pełny build i testy przeglądarkowe, synchronizacja metadanych przy nawigacji SPA, metadane ECU/TCU zgodne z CMS, przegląd Schema.org oraz danych publikowanych przez llms.txt, panel marketingowy i prerendering. Nie wprowadzamy tych zmian w pierwszej poprawce.
+
+## SEO & Marketing Center 1.0
+
+Nowa strona administracyjna: /admin/seo-center. Dotychczasowy /admin/seo pozostaje edytorem CMS. Endpoint GET /api/admin/seo/audit wymaga aktywnej sesji i jest tylko do odczytu. Nie wykonuje połączeń z usługami zewnętrznymi. Raport pokazuje konfigurację SEO serwera, sitemap, liczniki CMS i kompletność danych kontaktowych, a nie rzeczywiste pozycje, zewnętrzne odpowiedzi HTTP ani stan indeksu. Frazy startowe oraz linki do narzędzi wymagają ręcznej obsługi. Przed produkcją sprawdź panel na stagingu jako administrator i bez logowania, także w widoku mobilnym. Nie wymaga nowych zmiennych środowiskowych ani migracji danych.
