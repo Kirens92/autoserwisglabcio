@@ -22,7 +22,8 @@ async function fixture(t, { noindex = false, robots = "index, follow" } = {}) {
   const data = join(root, "data");
   await mkdir(dist);
   await mkdir(data);
-  await copyFile(new URL("../index.html", import.meta.url), join(dist, "index.html"));
+  await copyFile(new URL(process.env.SEO_TEST_BUILT === "1" ? "../dist/index.html" : "../index.html", import.meta.url), join(dist, "index.html"));
+  await copyFile(new URL("../public/robots.txt", import.meta.url), join(dist, "robots.txt"));
   await writeFile(join(dist, "sample.css"), "body{}");
   await writeFile(join(data, "site-content.json"), JSON.stringify({ seo: {
     title: 'Gl@bcio & <Test> "$&"', description: 'Opis "test" & <tag> $&', robots
@@ -69,6 +70,10 @@ test("SEO foundation: public routes, CMS metadata, redirects and sitemap", async
     assert.match(response.headers.get("x-robots-tag"), /noindex/);
   }
   assert.equal((await get("/sample.css")).status, 200);
+  const robots = await get("/robots.txt");
+  assert.equal(robots.status, 200);
+  assert.match(robots.headers.get("content-type"), /text\/plain/);
+  assert.ok((await robots.text()).includes("Sitemap:"));
   const alias = await get("/nowa-strona?utm_source=test");
   assert.equal(alias.status, 301);
   assert.equal(alias.headers.get("location"), "/?utm_source=test");
