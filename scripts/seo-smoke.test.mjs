@@ -10,6 +10,8 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import { createSearchConsole } from "../server/search-console.mjs";
 import { createAiAutomation } from "../server/seo-ai-automation.mjs";
 import { saveKnowledge,publicKnowledge } from "../server/seo-knowledge.mjs";
+import { createIndexNow,fingerprint } from "../server/seo-indexnow.mjs";
+import { createSeoMonitor } from "../server/seo-monitor.mjs";
 
 async function freePort() {
   const socket = createServer();
@@ -36,7 +38,7 @@ async function fixture(t, { noindex = false, robots = "index, follow" } = {}) {
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
   const child = spawn(process.execPath, ["server/serve.mjs"], {
-    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
+    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", INDEXNOW_ENABLED:"0", INDEXNOW_KEY:"", SEO_MONITOR_ENABLED:"0", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -363,4 +365,66 @@ test("Knowledge storage imports a reviewed AI draft once and respects publicatio
  assert.equal(publicKnowledge(dir,start).length,0);
  assert.equal(publicKnowledge(dir,start+86400000).length,1);
  assert.throws(()=>saveKnowledge(dir,{...page,slug:"duplicate"},{reviewed:[source],now:start}),/wykorzystany/);
+});
+
+test("IndexNow establishes baseline, batches changes and backs off without external requests",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"seo-indexnow-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={INDEXNOW_ENABLED:"1",INDEXNOW_KEY:"test-key-12345678"};
+ let current=[{path:"/",hash:fingerprint("home")}],time=Date.parse("2026-12-01T04:00:00Z"),calls=[],code=200;
+ const opts={dir,env,now:()=>time,snapshot:()=>current,request:async(url,options)=>{assert.equal(url,"https://api.indexnow.org/indexnow");calls.push(JSON.parse(options.body));return new Response(null,{status:code});}};
+ let agent=createIndexNow(opts);
+ assert.equal(agent.keyForPath("/test-key-12345678.txt"),env.INDEXNOW_KEY);
+ assert.equal((await createIndexNow({...opts,staging:true}).tick()).state,"disabled");
+ assert.equal((await agent.tick()).state,"empty");
+ assert.equal(calls.length,0);
+ assert.equal((await agent.tick({initial:true})).state,"accepted");
+ assert.deepEqual(calls[0].urlList,["https://autoserwisglabcio.pl/"]);
+ assert.equal((await agent.tick({initial:true})).state,"empty");
+ current.push({path:"/poradniki/test",hash:fingerprint("article")});
+ assert.equal((await agent.tick()).state,"cooldown");
+ time+=15*60000;agent=createIndexNow(opts);
+ assert.equal((await agent.tick()).state,"accepted");
+ assert.deepEqual(calls[1].urlList,["https://autoserwisglabcio.pl/poradniki/test"]);
+ current=current.slice(0,1);code=429;time+=15*60000;
+ assert.equal((await agent.tick()).state,"error");
+ assert.equal(agent.status().queue[0].kind,"removed");
+ assert.equal(agent.status().nextAttempt,time+24*3600000);
+ assert.equal((await agent.tick()).state,"cooldown");
+ assert.equal(calls.length,3);
+ code=202;time+=24*3600000;
+ assert.equal((await agent.tick()).state,"accepted");
+ assert.equal(agent.status().queue.length,0);
+ assert.ok(!JSON.stringify(agent.status()).includes(env.INDEXNOW_KEY));
+});
+test("SEO monitor records local HTTP, broken CMS links and opportunities",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"seo-health-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const origin="http://127.0.0.1:3000";let time=Date.parse("2026-12-01T04:00:00Z"),calls=0;
+ const agent=createSeoMonitor({dir,origin,now:()=>time,enabled:true,request:async url=>{calls++;assert.equal(new URL(url).origin,origin);return new Response(null,{status:url.endsWith("/uslugi")?404:200});},context:async()=>({audit:{pages:[{path:"/",issues:[]},{path:"/uslugi",issues:["Opis"]}],sitemapCount:2},articles:[{slug:"poradnik",title:"Diagnostyka samochodowa",tags:["diagnostyka"],links:["/uslugi/usunieta"]}],allowedLinks:["/uslugi","/uslugi/diagnostyka"],services:[{path:"/uslugi/diagnostyka",title:"Diagnostyka samochodowa"}],gsc:{state:"ready",queries:[{key:"diagnostyka",impressions:200,ctr:0.01,clicks:2,position:9},{key:"mało",impressions:2,ctr:0,position:1}]}})});
+ assert.equal((await agent.run()).state,"success");
+ assert.equal(calls,4);
+ const report=agent.status().reports[0];
+ assert.equal(report.http.find(x=>x.path==="/uslugi").status,404);
+ assert.equal(report.broken.length,1);assert.equal(report.suggestions.length,1);assert.equal(report.opportunities.length,1);
+ assert.equal((await agent.run()).state,"cooldown");
+ assert.equal((await agent.run({scheduled:true})).state,"not-due");
+ time+=7*86400000;
+ assert.equal((await agent.run({scheduled:true})).state,"success");
+ assert.equal(agent.status().reports.length,2);
+});
+test("SEO health endpoints are private, IndexNow is off and local scan works without API",async t=>{
+ const get=await fixture(t);
+ const index="/api/admin/seo/indexnow",health="/api/admin/seo/health";
+ for(const route of [index,health]){assert.equal((await get(route)).status,401);assert.equal((await get(route,{method:"POST"})).status,401);}
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+ const post=route=>get(route,{method:"POST",headers,body:JSON.stringify({action:"run"})});
+ assert.equal((await(await get(index,{headers})).json()).ready,false);
+ assert.equal((await(await post(index)).json()).result.state,"disabled");
+ const response=await post(health);assert.equal(response.status,200);
+ const report=(await response.json()).reports[0];
+ assert.equal(report.http.find(x=>x.path==="/").status,200);
+ assert.equal(report.gscState,"not-configured");
+ const knowledge=await(await get("/llms.txt")).text();
+ assert.ok(knowledge.includes("## Opublikowane poradniki"));
+ assert.ok(!knowledge.includes("/uslugi/serwis-peugeot"));
 });
