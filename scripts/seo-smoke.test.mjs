@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { createSearchConsole } from "../server/search-console.mjs";
+import { createAiAutomation } from "../server/seo-ai-automation.mjs";
 
 async function freePort() {
   const socket = createServer();
@@ -34,7 +35,7 @@ async function fixture(t, { noindex = false, robots = "index, follow" } = {}) {
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
   const child = spawn(process.execPath, ["server/serve.mjs"], {
-    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
+    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -262,4 +263,60 @@ test("Landing pages keep drafts private and publish crawlable HTML only after ap
   assert.deepEqual(await (await get(pub)).json(),[]);
   assert.equal((await get("/uslugi")).status,200);
   assert.equal((await get("/")).status,200);
+});
+
+test("AI Automation is private, configured as requested, and disabled without free runtime setup", async t => {
+  const get=await fixture(t);
+  const endpoint="/api/admin/seo/ai-automation";
+  assert.equal((await get(endpoint)).status,401);
+  assert.equal((await get(endpoint,{method:"POST"})).status,401);
+  const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+  const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+  const post=payload=>get(endpoint,{method:"POST",headers,body:JSON.stringify(payload)});
+  const data=await (await get(endpoint,{headers})).json();
+  assert.equal(data.config.enabled,true);
+  assert.equal(data.config.hour,"04:00");
+  assert.equal(data.config.timezone,"Europe/Warsaw");
+  assert.equal(data.config.dailyLimit,1);
+  assert.equal(data.config.mode,"draft");
+  assert.equal(data.config.modules.length,8);
+  assert.equal(data.ready,false);
+  assert.equal(data.drafts.length,0);
+  assert.equal((await (await post({action:"run"})).json()).result.state,"disabled");
+  assert.equal((await post({action:"topic",title:"Test prywatnej kolejki",keywords:["test"]})).status,200);
+  assert.equal((await post({action:"enabled",enabled:false})).status,200);
+  assert.equal((await (await get(endpoint,{headers})).json()).config.enabled,false);
+  assert.ok(!(await (await get("/llms.txt")).text()).includes("Test prywatnej kolejki"));
+  assert.equal((await get("/")).status,200);
+});
+test("AI scheduler observes Warsaw time, persists daily reservation and validates private drafts offline", async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"seo-ai-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+  let time=Date.parse("2026-07-01T01:59:00Z"),calls=0;
+  const env={AI_SEO_RUN:"1",AI_SEO_FREE_TIER_CONFIRMED:"1",AI_SEO_GEMINI_KEY:"fake-key"};
+  const output={title:"Diagbox – zakres diagnostyki",metaTitle:"Diagbox w Ostrowie",description:"Praktyczny opis diagnostyki samochodu i przygotowania do wizyty w warsztacie.",body:"Przykładowa treść poradnika do weryfikacji. ".repeat(30),faq:[{question:"Co sprawdzić?",answer:"Umów diagnostykę."}],links:["/uslugi"],facebook:"Szkic wpisu",googlePost:"Szkic Google",verify:["Potwierdzić zakres diagnostyki"]};
+  const options={dir,env,now:()=>time,context:async()=>({pages:9,flagged:2,sitemapCount:9,gscState:"ready",queries:[{key:"diagbox PRIVATE-QUERY",impressions:100,clicks:2,ctr:.02,position:5}]}),request:async(url,opts)=>{
+    calls++;assert.ok(url.includes("gemini-3.1-flash-lite"));assert.equal(opts.headers["x-goog-api-key"],"fake-key");assert.ok(!opts.body.includes("PRIVATE-QUERY"));assert.ok(opts.body.includes("Diagbox"));return Response.json({candidates:[{finishReason:"STOP",content:{parts:[{text:JSON.stringify(output)}]}}]});
+  }};
+  const agent=createAiAutomation(options);
+  assert.equal((await agent.run({scheduled:true})).state,"too-early");
+  assert.equal((await createAiAutomation({...options,staging:true}).run()).state,"disabled");
+  assert.equal((await createAiAutomation({...options,env:{...env,AI_SEO_FREE_TIER_CONFIRMED:"0"}}).run()).state,"disabled");
+  time+=60000;
+  const results=await Promise.all([agent.run({scheduled:true}),agent.run({scheduled:true})]);
+  assert.deepEqual(results.map(r=>r.state).sort(),["daily-limit","success"]);
+  assert.equal(calls,1);
+  const restarted=createAiAutomation(options);
+  assert.equal((await restarted.run()).state,"daily-limit");
+  const state=restarted.status(),draft=state.drafts[0];
+  assert.equal(draft.status,"draft");
+  assert.equal(draft.topicId,"diagbox");
+  assert.equal(draft.audit.topicImpressions,100);
+  assert.ok(!JSON.stringify(state).includes("fake-key"));
+  assert.equal(restarted.review(draft.id,"reviewed",draft).drafts[0].status,"reviewed");
+  assert.throws(()=>restarted.review(draft.id,"published"),/decyzja/);
+  time+=86400000;
+  const quota=createAiAutomation({...options,request:async()=>{calls++;return new Response("",{status:429});}});
+  assert.equal((await quota.run()).state,"quota");
+  assert.equal((await quota.run()).state,"daily-limit");
+  assert.equal(calls,2);
 });
