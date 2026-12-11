@@ -10,7 +10,7 @@ export function readKnowledge(dir){
  catch(e){if(e.code==="ENOENT")return [];throw e;}
 }
 export function publicKnowledge(dir,now=Date.now()){
- try{return readKnowledge(dir).filter(a=>a.status==="published"&&Date.parse(a.publishAt)<=now).map(a=>({slug:a.slug,title:a.title,metaTitle:a.metaTitle,description:a.description,body:a.body,category:a.category,tags:a.tags,author:a.author,image:a.image,imageAlt:a.image,faq:a.faq,links:a.links,publishAt:a.publishAt,updatedAt:a.updatedAt})).sort((a,b)=>b.publishAt.localeCompare(a.publishAt));}
+ try{return readKnowledge(dir).filter(a=>a.status==="published"&&Date.parse(a.publishAt)<=now).map(a=>({slug:a.slug,title:a.title,metaTitle:a.metaTitle,description:a.description,body:a.body,category:a.category,tags:a.tags,author:a.author,image:a.image,imageAlt:a.imageAlt,faq:a.faq,links:a.links,publishAt:a.publishAt,updatedAt:a.updatedAt})).sort((a,b)=>b.publishAt.localeCompare(a.publishAt));}
  catch{return [];}
 }
 function save(dir,rows){
@@ -51,6 +51,6 @@ export function knowledgeHtml(articles,article,escape,origin,allowedLinks){
  const wrap=html=>'<main style="max-width:900px;margin:auto;padding:100px 24px;color:#eee;background:#0a0a0a"><nav><a href="/">Strona główna</a> / <a href="/poradniki">Poradniki</a></nav>'+html+'</main>';
  if(!article)return wrap('<h1>Poradniki motoryzacyjne</h1>'+articles.map(a=>'<article><h2><a href="/poradniki/'+e(a.slug)+'">'+e(a.title)+'</a></h2><p>'+e(a.description)+'</p></article>').join(""));
  const a=article;
- const schema=JSON.stringify({"@context":"https://schema.org","@type":"Article",headline:a.title,description:a.description,author:{"@type":"Organization",name:a.author},publisher:{"@type":"Organization",name:"Auto Serwis Gl@bcio"},datePublished:a.publishAt,dateModified:a.updatedAt,mainEntityOfPage:origin+"/poradniki/"+a.slug,...(a.image?{image:origin+a.image}:{})}).replaceAll("<","\\u003c");
+ const schema=JSON.stringify({"@context":"https://schema.org","@type":"Article",headline:a.title,description:a.description,author:{"@type":a.author==="Auto Serwis Gl@bcio"?"Organization":"Person",name:a.author},publisher:{"@type":"Organization",name:"Auto Serwis Gl@bcio"},datePublished:a.publishAt,dateModified:a.updatedAt,mainEntityOfPage:origin+"/poradniki/"+a.slug,...(a.image?{image:origin+a.image}:{})}).replaceAll("<","\\u003c");
  return wrap('<article><h1>'+e(a.title)+'</h1><p>'+e(a.author)+' · '+e(a.publishAt.slice(0,10))+'</p><p>'+e(a.description)+'</p>'+(a.image?'<img style="max-width:100%" src="'+e(a.image)+'" alt="'+e(a.imageAlt)+'">':'')+articleBlocks(a.body).map(b=>b.heading?'<h2>'+e(b.text)+'</h2>':'<p>'+e(b.text)+'</p>').join("")+(a.faq.length?'<h2>Najczęstsze pytania</h2>'+a.faq.map(q=>'<h3>'+e(q.question)+'</h3><p>'+e(q.answer)+'</p>').join(""):'')+'<ul>'+a.links.filter(l=>allowedLinks.includes(l)).map(l=>'<li><a href="'+e(l)+'">'+e(l)+'</a></li>').join("")+'</ul></article><script type="application/ld+json">'+schema+'</script>');
 }
