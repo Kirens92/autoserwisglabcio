@@ -44,9 +44,9 @@ function validateDraft(raw, links) {
 }
 export function createAiAutomation({dir,env=process.env,request=globalThis.fetch,now=Date.now,context=async()=>({}),staging=false}){
  const file=path.join(dir,"seo-ai-automation.json");
- const initial=()=>({version:1,enabled:true,attempts:[],drafts:[]});
+ const initial=()=>({version:1,enabled:true,attempts:[],drafts:[],extraTopics:[]});
  function read(){
-  try{const s=JSON.parse(fs.readFileSync(file,"utf8"));if(s.version!==1||typeof s.enabled!=="boolean"||!Array.isArray(s.attempts)||!Array.isArray(s.drafts))throw Error("Invalid AI store");return s;}
+  try{const s=JSON.parse(fs.readFileSync(file,"utf8"));if(s.version!==1||typeof s.enabled!=="boolean"||!Array.isArray(s.attempts)||!Array.isArray(s.drafts))throw Error("Invalid AI store");return {...s,extraTopics:Array.isArray(s.extraTopics)?s.extraTopics:[]};}
   catch(e){if(e.code==="ENOENT")return initial();throw e;}
  }
  function write(s){
@@ -54,7 +54,15 @@ export function createAiAutomation({dir,env=process.env,request=globalThis.fetch
   try{fs.writeFileSync(tmp,JSON.stringify(s,null,2),{flag:"wx",mode:0o600});fs.renameSync(tmp,file);}finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
  }
  const runtimeReady=()=>!staging&&env.AI_SEO_RUN==="1"&&env.AI_SEO_FREE_TIER_CONFIRMED==="1"&&Boolean(env.AI_SEO_GEMINI_KEY);
- function status(){const s=read();return {config:{...DEFAULT_CONFIG,enabled:s.enabled},model:MODEL,ready:runtimeReady(),staging,clock:localClock(now()),attempts:s.attempts.slice(-90).reverse(),drafts:s.drafts.slice().reverse()};}
+ function status(){const s=read();return {remainingTopics:[...topics,...s.extraTopics].filter(([id])=>!s.drafts.some(d=>d.topicId===id)).map(([id,title])=>({id,title})),config:{...DEFAULT_CONFIG,enabled:s.enabled},model:MODEL,ready:runtimeReady(),staging,clock:localClock(now()),attempts:s.attempts.slice(-90).reverse(),drafts:s.drafts.slice().reverse()};}
+ function addTopic(title,keywords){
+  title=clean(title,180);
+  if(!Array.isArray(keywords)||keywords.length>8)throw fail("Maksymalnie 8 słów kluczowych.");
+  const terms=keywords.map(k=>clean(k,60).toLocaleLowerCase("pl"));
+  const s=read();if(s.extraTopics.length>=365)throw fail("Limit 365 dodatkowych tematów.");
+  if([...topics,...s.extraTopics].some(t=>similarity(t[1],title)>=0.8))throw fail("Podobny temat już istnieje.");
+  s.extraTopics.push([randomUUID(),title,terms]);write(s);return status();
+ }
  function setEnabled(enabled){if(typeof enabled!=="boolean")throw fail("Nieprawidłowy status.");const s=read();s.enabled=enabled;write(s);return status();}
  function review(id,decision,edited){
   if(!["reviewed","rejected","draft"].includes(decision))throw fail("Nieprawidłowa decyzja.");
@@ -69,7 +77,7 @@ export function createAiAutomation({dir,env=process.env,request=globalThis.fetch
   if(s.attempts.some(x=>x.day===clock.day))return {state:"daily-limit"};
   if(s.drafts.filter(d=>d.status==="draft").length>=14)return {state:"review-backlog"};
   if(s.drafts.length>=365)return {state:"storage-limit"};
-  const remaining=topics.filter(([id])=>!s.drafts.some(d=>d.topicId===id));
+  const remaining=[...topics,...s.extraTopics].filter(([id])=>!s.drafts.some(d=>d.topicId===id));
   if(!remaining.length)return {state:"topics-exhausted"};
   // Reserve the daily attempt before awaiting anything: no automatic retry after crash or quota error.
   const attempt={id:randomUUID(),day:clock.day,at:new Date(now()).toISOString(),state:"running"};
@@ -104,5 +112,5 @@ export function createAiAutomation({dir,env=process.env,request=globalThis.fetch
   const tick=()=>{void run({scheduled:true}).catch(()=>console.warn("AI SEO: błąd lokalnego zadania"));};
   const timer=setInterval(tick,60000);timer.unref();tick();return timer;
  }
- return {status,setEnabled,review,run,start};
+ return {status,setEnabled,addTopic,review,run,start};
 }
