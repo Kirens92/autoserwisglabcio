@@ -7,6 +7,7 @@ import { readMarketing, updateMarketing } from "./seo-marketing.mjs";
 import { createSearchConsole } from "./search-console.mjs";
 import { readLandingPages, publishedLandingPages, saveLandingPage } from "./seo-landing-pages.mjs";
 import { createAiAutomation } from "./seo-ai-automation.mjs";
+import { readKnowledge, publicKnowledge, saveKnowledge, knowledgeHtml, categories } from "./seo-knowledge.mjs";
 const searchConsole = createSearchConsole();
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -89,7 +90,9 @@ function buildSitemapXml() {
     }));
 
   const landingEntries = publishedLandingPages(DATA_DIR).map(p => ({ path: "/uslugi/" + p.slug, changefreq: "monthly", priority: "0.8", lastmod: safeLastmod(p.updatedAt) }));
-  const entries = [...fixed, ...detailEntries, ...landingEntries].filter((entry) => entry.path !== "/" || siteContent()?.seo?.robots !== "noindex, follow")
+  const articles = publicKnowledge(DATA_DIR);
+  const knowledgeEntries = articles.length ? [{path:"/poradniki",changefreq:"weekly",priority:"0.7"},...articles.map(a=>({path:"/poradniki/"+a.slug,changefreq:"monthly",priority:"0.7",lastmod:safeLastmod(a.updatedAt)}))] : [];
+  const entries = [...fixed, ...detailEntries, ...landingEntries, ...knowledgeEntries].filter((entry) => entry.path !== "/" || siteContent()?.seo?.robots !== "noindex, follow")
     .map((entry) => {
       const lastmod = entry.lastmod ? `\n    <lastmod>${entry.lastmod}</lastmod>` : "";
       return `  <url>\n    <loc>${xmlEscape(`${SITE_ORIGIN}${entry.path}`)}</loc>${lastmod}\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`;
@@ -121,6 +124,14 @@ function seoForPath(urlPath) {
     };
     const [title, description] = pages[normalized];
     return { canonical, robots: "index, follow", title: title + " | Auto Serwis Gl@bcio", description };
+  }
+
+  if (normalized === "/poradniki" || normalized.startsWith("/poradniki/")) {
+    const articles=publicKnowledge(DATA_DIR);
+    if(normalized==="/poradniki")return {canonical,robots:articles.length?"index, follow":"noindex, follow",title:"Poradniki motoryzacyjne | Auto Serwis Gl@bcio",description:"Poradniki dla kierowców: diagnostyka, mechanika i eksploatacja samochodów."};
+    const article=articles.find(a=>"/poradniki/"+a.slug===normalized);
+    if(article)return {canonical,robots:"index, follow",title:article.metaTitle,description:article.description};
+    return {canonical,robots:"noindex, follow",status:404,title:"Nie znaleziono poradnika | Auto Serwis Gl@bcio",description:"Nie znaleziono wskazanego poradnika."};
   }
 
   if (normalized.startsWith("/uslugi/")) {
@@ -264,6 +275,12 @@ function serveStatic(req, res) {
         const page = publishedLandingPages(DATA_DIR).find(p => "/uslugi/" + p.slug === rawPath.replace(/\/+$/, ""));
         if (page) html = html.replace(/<div\s+id="root">\s*<\/div>/i, () => '<div id="root">' + landingHtml(page) + '</div>');
       }
+      const normalized=rawPath.replace(/\/+$/, "");
+      if(seo.status!==404&&(normalized==="/poradniki"||normalized.startsWith("/poradniki/"))){
+        const articles=publicKnowledge(DATA_DIR);
+        const article=articles.find(a=>"/poradniki/"+a.slug===normalized);
+        html=html.replace(/<div\s+id="root">\s*<\/div>/i,()=>'<div id="root">'+knowledgeHtml(articles,article,xmlEscape,SITE_ORIGIN,knowledgeLinks())+'</div>');
+      }
       res.writeHead(seo.status || 200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", ...(seo.robots.includes("noindex") ? { "x-robots-tag": seo.robots } : {}) });
       res.end(html);
       return;
@@ -366,7 +383,7 @@ function buildSeoAudit() {
   const business = config?.business || {};
   const records = realizations();
   const slugs = Array.isArray(records) ? records.filter(item => typeof item?.slug === "string" && item.slug.trim()).map(item => item.slug) : [];
-  const paths = [...new Set(["/", "/uslugi", "/ecu-tcu", "/partnerzy", "/realizacje", "/regulamin", "/polityka-prywatnosci", "/polityka-cookies", ...slugs.map(slug => "/realizacje/" + encodeURIComponent(slug)), ...publishedLandingPages(DATA_DIR).map(p => "/uslugi/" + p.slug)])];
+  const paths = [...new Set(["/", "/uslugi", "/ecu-tcu", "/partnerzy", "/realizacje", "/regulamin", "/polityka-prywatnosci", "/polityka-cookies", ...slugs.map(slug => "/realizacje/" + encodeURIComponent(slug)), ...publishedLandingPages(DATA_DIR).map(p => "/uslugi/" + p.slug), ...publicKnowledge(DATA_DIR).flatMap(a=>["/poradniki","/poradniki/"+a.slug])])];
   const sitemap = buildSitemapXml();
   const pages = paths.map(route => {
     const seo = seoForPath(route);
@@ -490,6 +507,10 @@ async function googleReviews() {
         }))
       : [],
   };
+}
+
+function knowledgeLinks(){
+ return ["/","/uslugi","/ecu-tcu","/realizacje",...publishedLandingPages(DATA_DIR).map(p=>"/uslugi/"+p.slug),...realizations().filter(r=>typeof r?.slug==="string").map(r=>"/realizacje/"+encodeURIComponent(r.slug))];
 }
 
 const aiAutomation = createAiAutomation({
@@ -715,6 +736,31 @@ const server = http.createServer(async (req, res) => {
       try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
       sendJson(res,200,{pages:saveLandingPage(DATA_DIR,input,choices.map(r=>r.slug)),realizations:choices},headers);
     }catch(error){const status=[400,409].includes(error.status)?error.status:500;sendJson(res,status,{message:status===500?"Nie udało się odczytać lub zapisać podstron.":error.message},headers);}
+    return;
+  }
+
+  if(url.pathname==="/api/seo/knowledge"&&req.method==="GET"){
+    const articles=publicKnowledge(DATA_DIR),slug=url.searchParams.get("slug"),headers={"cache-control":"no-store"};
+    if(slug!==null){const article=articles.find(a=>a.slug===slug);if(!article){sendJson(res,404,{message:"Nie znaleziono poradnika"},headers);return;}sendJson(res,200,{...article,links:article.links.filter(l=>knowledgeLinks().includes(l))},headers);}
+    else sendJson(res,200,articles.map(({body,faq,links,...summary})=>summary),headers);
+    return;
+  }
+  if(url.pathname==="/api/admin/seo/knowledge"){
+    const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
+    if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
+    if(!["GET","POST"].includes(req.method)){sendJson(res,405,{message:"Niedozwolona metoda"},{...headers,allow:"GET, POST"});return;}
+    try{
+      const reviewed=aiAutomation.status().drafts.filter(d=>d.status==="reviewed").map(({id,title,metaTitle,description,body,faq,links})=>({id,title,metaTitle,description,body,faq,links,status:"reviewed"}));
+      const allowedLinks=knowledgeLinks();
+      const response=articles=>({articles,reviewed,categories,allowedLinks});
+      if(req.method==="GET"){sendJson(res,200,response(readKnowledge(DATA_DIR)),headers);return;}
+      if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
+      if(req.headers["sec-fetch-site"]==="cross-site"){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
+      const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size<=65536)chunks.push(chunk);}
+      if(size>65536){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
+      let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
+      sendJson(res,200,response(saveKnowledge(DATA_DIR,input,{reviewed,allowedLinks})),headers);
+    }catch(error){const status=[400,409].includes(error.status)?error.status:500;sendJson(res,status,{message:status===500?"Błąd bazy wiedzy.":error.message},headers);}
     return;
   }
 
