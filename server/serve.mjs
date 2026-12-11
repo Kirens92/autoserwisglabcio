@@ -32,6 +32,8 @@ function readBody(req) {
 
 const MIME = {
   ".html": "text/html",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
   ".js": "text/javascript",
   ".css": "text/css",
   ".png": "image/png",
@@ -180,32 +182,32 @@ function applySeoToHtml(html, seo) {
 
   output = output.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${xmlEscape(seo.title)}</title>`);
   output = output.replace(
-    /<meta\s+name="description"\s+content="[^"]*"\s*\/>/i,
+    /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
     () => `<meta name="description" content="${xmlEscape(seo.description)}" />`,
   );
   output = output.replace(
-    /<meta\s+name="robots"\s+content="[^"]*"\s*\/>/i,
+    /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i,
     `<meta name="robots" content="${seo.robots}" />`,
   );
   output = output.replace(
-    /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
+    /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
     () => `<link rel="canonical" href="${xmlEscape(seo.canonical)}" />`,
   );
   output = output.replace(
-    /<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/i,
+    /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
     () => `<meta property="og:url" content="${xmlEscape(seo.canonical)}" />`,
   );
   output = output.replace(
-    /<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/i,
+    /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
     () => `<meta property="og:title" content="${xmlEscape(seo.title)}" />`,
   );
   output = output.replace(
-    /<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/i,
+    /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
     () => `<meta property="og:description" content="${xmlEscape(seo.description)}" />`,
   );
 
-  output = output.replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/i, () => `<meta name="twitter:title" content="${xmlEscape(seo.title)}" />`);
-  output = output.replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/i, () => `<meta name="twitter:description" content="${xmlEscape(seo.description)}" />`);
+  output = output.replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i, () => `<meta name="twitter:title" content="${xmlEscape(seo.title)}" />`);
+  output = output.replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i, () => `<meta name="twitter:description" content="${xmlEscape(seo.description)}" />`);
   return output;
 }
 
