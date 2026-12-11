@@ -24,3 +24,9 @@ Osobne zadania: pełny build i testy przeglądarkowe, synchronizacja metadanych 
 ## SEO & Marketing Center 1.0
 
 Nowa strona administracyjna: /admin/seo-center. Dotychczasowy /admin/seo pozostaje edytorem CMS. Endpoint GET /api/admin/seo/audit wymaga aktywnej sesji i jest tylko do odczytu. Nie wykonuje połączeń z usługami zewnętrznymi. Raport pokazuje konfigurację SEO serwera, sitemap, liczniki CMS i kompletność danych kontaktowych, a nie rzeczywiste pozycje, zewnętrzne odpowiedzi HTTP ani stan indeksu. Frazy startowe oraz linki do narzędzi wymagają ręcznej obsługi. Przed produkcją sprawdź panel na stagingu jako administrator i bez logowania, także w widoku mobilnym. Nie wymaga nowych zmiennych środowiskowych ani migracji danych.
+
+## Local SEO & AI Visibility — tracker
+
+W zakładce Local SEO i AI dostępne są frazy, ręczne obserwacje pozycji (Google organic, Google Maps, Bing) oraz wzmianek w odpowiedziach ChatGPT, Gemini, Perplexity, Copilot i Claude. Obserwacja zawiera datę, kontekst lokalizacji i notatkę. Plan marketingowy zawiera zadania z opcjonalnymi terminami i statusem. Nie ma automatycznego scrapowania, pomiaru pozycji ani powiadomień. Początkowa lista fraz i zadań jest propozycją, historia jest pusta.
+
+Dane są zapisywane atomowo w osobnym pliku DATA_DIR/seo-marketing.json, tworzonym przy pierwszym zapisie. Włącz plik do kopii całego DATA_DIR; nie dodawaj go do publicznych zasobów ani repozytorium. Zapis zakłada jedną instancję serwera z tym wolumenem, bez równoległych replik. API GET/POST /api/admin/seo/marketing wymaga sesji administratora, waliduje akcje i ogranicza wielkość żądania. Testy korzystają z odrębnych danych tymczasowych. Przed scaleniem sprawdź ręcznie formularze i historię po ponownym zalogowaniu na stagingu.
