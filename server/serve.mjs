@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 const PORT = Number(process.env.PORT) || 3000;
 const MW_BASE = "https://app.motowarsztat.pl";
 const SITE_ORIGIN = "https://autoserwisglabcio.pl";
+const SEO_NOINDEX = process.env.SEO_NOINDEX === "1";
 const DIST = path.resolve(process.env.DIST_DIR || "dist");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || "data");
 const SERVICES_FILE = path.join(DATA_DIR, "services.json");
@@ -65,6 +66,7 @@ function buildSitemapXml() {
     { path: "/uslugi", changefreq: "monthly", priority: "0.9" },
     { path: "/realizacje", changefreq: "weekly", priority: "0.9" },
     { path: "/ecu-tcu", changefreq: "monthly", priority: "0.9" },
+    { path: "/partnerzy", changefreq: "monthly", priority: "0.5" },
     { path: "/regulamin", changefreq: "yearly", priority: "0.3" },
     { path: "/polityka-prywatnosci", changefreq: "yearly", priority: "0.3" },
     { path: "/polityka-cookies", changefreq: "yearly", priority: "0.3" },
@@ -76,10 +78,10 @@ function buildSitemapXml() {
       path: `/realizacje/${encodeURIComponent(item.slug.trim())}`,
       changefreq: "monthly",
       priority: "0.7",
-      lastmod: safeLastmod(item.createdAt || item.updatedAt),
+      lastmod: safeLastmod(item.updatedAt || item.createdAt),
     }));
 
-  const entries = [...fixed, ...detailEntries]
+  const entries = [...fixed, ...detailEntries].filter((entry) => entry.path !== "/" || siteContent()?.seo?.robots !== "noindex, follow")
     .map((entry) => {
       const lastmod = entry.lastmod ? `\n    <lastmod>${entry.lastmod}</lastmod>` : "";
       return `  <url>\n    <loc>${xmlEscape(`${SITE_ORIGIN}${entry.path}`)}</loc>${lastmod}\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`;
@@ -93,13 +95,24 @@ function seoForPath(urlPath) {
   const normalized = urlPath !== "/" ? urlPath.replace(/\/+$/, "") : "/";
   const canonical = `${SITE_ORIGIN}${normalized}`;
 
-  if (normalized.startsWith("/admin")) {
+  if (normalized === "/admin" || normalized.startsWith("/admin/")) {
     return {
       canonical,
       robots: "noindex, nofollow",
       title: "Panel administratora | Auto Serwis Gl@bcio",
       description: "Panel administracyjny Auto Serwis Gl@bcio.",
     };
+  }
+
+  if (normalized === "/partnerzy" || normalized === "/regulamin" || normalized === "/polityka-prywatnosci" || normalized === "/polityka-cookies") {
+    const pages = {
+      "/partnerzy": ["Partnerzy", "Poznaj firmy i marki współpracujące z Auto Serwis Gl@bcio."],
+      "/regulamin": ["Regulamin", "Regulamin Auto Serwis Gl@bcio."],
+      "/polityka-prywatnosci": ["Polityka prywatności", "Informacje o przetwarzaniu danych osobowych w Auto Serwis Gl@bcio."],
+      "/polityka-cookies": ["Polityka cookies", "Informacje o plikach cookies na stronie Auto Serwis Gl@bcio."],
+    };
+    const [title, description] = pages[normalized];
+    return { canonical, robots: "index, follow", title: title + " | Auto Serwis Gl@bcio", description };
   }
 
   if (normalized === "/uslugi") {
@@ -130,7 +143,8 @@ function seoForPath(urlPath) {
   }
 
   if (normalized.startsWith("/realizacje/")) {
-    const slug = decodeURIComponent(normalized.slice("/realizacje/".length));
+    let slug;
+    try { slug = decodeURIComponent(normalized.slice("/realizacje/".length)); } catch { slug = null; }
     const item = realizations().find((entry) => String(entry?.slug || "") === slug);
     if (item) {
       return {
@@ -143,27 +157,31 @@ function seoForPath(urlPath) {
     return {
       canonical,
       robots: "noindex, follow",
+      status: 404,
       title: "Nie znaleziono realizacji | Auto Serwis Gl@bcio",
       description: "Nie znaleziono wskazanej realizacji.",
     };
   }
 
-  return {
-    canonical: normalized === "/" ? `${SITE_ORIGIN}/` : canonical,
-    robots: "index, follow",
-    title: "Auto Serwis Gl@bcio – Mechanik Ostrów Wielkopolski | Peugeot, Citroën",
-    description: "Profesjonalny serwis aut osobowych w Ostrowie Wielkopolskim. Mechanika, elektryka, diagnostyka komputerowa oraz specjalistyczna obsługa Peugeot i Citroën.",
-  };
+  if (normalized === "/") {
+    const configured = siteContent()?.seo || {};
+    return {
+      canonical: SITE_ORIGIN + "/",
+      robots: configured.robots === "noindex, follow" ? "noindex, follow" : "index, follow",
+      title: typeof configured.title === "string" && configured.title.trim() ? configured.title : "Auto Serwis Gl@bcio – Mechanik Ostrów Wielkopolski | Peugeot, Citroën",
+      description: typeof configured.description === "string" && configured.description.trim() ? configured.description : "Profesjonalny serwis aut osobowych w Ostrowie Wielkopolskim. Mechanika, elektryka, diagnostyka komputerowa oraz specjalistyczna obsługa Peugeot i Citroën.",
+    };
+  }
+  return { canonical, robots: "noindex, follow", status: 404, title: "Nie znaleziono strony | Auto Serwis Gl@bcio", description: "Nie znaleziono wskazanej strony." };
 }
 
-function applySeoToHtml(html, urlPath) {
-  const seo = seoForPath(urlPath);
+function applySeoToHtml(html, seo) {
   let output = html;
 
-  output = output.replace(/<title>[\s\S]*?<\/title>/i, `<title>${seo.title}</title>`);
+  output = output.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${xmlEscape(seo.title)}</title>`);
   output = output.replace(
     /<meta\s+name="description"\s+content="[^"]*"\s*\/>/i,
-    `<meta name="description" content="${seo.description.replaceAll('"', "&quot;")}" />`,
+    () => `<meta name="description" content="${xmlEscape(seo.description)}" />`,
   );
   output = output.replace(
     /<meta\s+name="robots"\s+content="[^"]*"\s*\/>/i,
@@ -171,27 +189,35 @@ function applySeoToHtml(html, urlPath) {
   );
   output = output.replace(
     /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
-    `<link rel="canonical" href="${seo.canonical}" />`,
+    () => `<link rel="canonical" href="${xmlEscape(seo.canonical)}" />`,
   );
   output = output.replace(
     /<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/i,
-    `<meta property="og:url" content="${seo.canonical}" />`,
+    () => `<meta property="og:url" content="${xmlEscape(seo.canonical)}" />`,
   );
   output = output.replace(
     /<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/i,
-    `<meta property="og:title" content="${seo.title.replaceAll('"', "&quot;")}" />`,
+    () => `<meta property="og:title" content="${xmlEscape(seo.title)}" />`,
   );
   output = output.replace(
     /<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/i,
-    `<meta property="og:description" content="${seo.description.replaceAll('"', "&quot;")}" />`,
+    () => `<meta property="og:description" content="${xmlEscape(seo.description)}" />`,
   );
 
+  output = output.replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/i, () => `<meta name="twitter:title" content="${xmlEscape(seo.title)}" />`);
+  output = output.replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/i, () => `<meta name="twitter:description" content="${xmlEscape(seo.description)}" />`);
   return output;
 }
 
 function serveStatic(req, res) {
-  const urlPath = decodeURIComponent(req.url.split("?")[0]);
-  let filePath = path.join(DIST, urlPath);
+  const rawPath = new URL(req.url, "http://localhost").pathname;
+  let urlPath;
+  try { urlPath = decodeURIComponent(rawPath); } catch { res.writeHead(400).end("Bad request"); return; }
+  let filePath = path.resolve(DIST, "." + urlPath);
+  if (filePath !== DIST && !filePath.startsWith(DIST + path.sep)) {
+    res.writeHead(404).end("Not found");
+    return;
+  }
   if (urlPath === "/" || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     filePath = path.join(DIST, "index.html");
   }
@@ -203,8 +229,10 @@ function serveStatic(req, res) {
 
     const contentType = MIME[path.extname(filePath).toLowerCase()] || "application/octet-stream";
     if (path.basename(filePath) === "index.html") {
-      const html = applySeoToHtml(data.toString("utf8"), urlPath);
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" });
+      const seo = seoForPath(rawPath);
+      if (SEO_NOINDEX) seo.robots = "noindex, nofollow";
+      const html = applySeoToHtml(data.toString("utf8"), seo);
+      res.writeHead(seo.status || 200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", ...(seo.robots.includes("noindex") ? { "x-robots-tag": seo.robots } : {}) });
       res.end(html);
       return;
     }
@@ -387,6 +415,12 @@ async function googleReviews() {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  if (SEO_NOINDEX) res.setHeader("x-robots-tag", "noindex, nofollow");
+  if (["/nowa-strona", "/nowa-strona/"].includes(url.pathname) && ["GET", "HEAD"].includes(req.method)) {
+    res.writeHead(301, { location: "/" + url.search });
+    res.end();
+    return;
+  }
 
   if (url.pathname === "/sitemap.xml" && req.method === "GET") {
     res.writeHead(200, {
@@ -404,7 +438,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {
       "content-type": "text/plain; charset=utf-8",
       "cache-control": "public, max-age=300",
-      "x-robots-tag": "index, follow",
+      "x-robots-tag": SEO_NOINDEX ? "noindex, nofollow" : "index, follow",
     });
     res.end(buildAiKnowledgeText());
     return;
