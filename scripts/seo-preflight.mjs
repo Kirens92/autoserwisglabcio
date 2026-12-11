@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import {pathToFileURL} from "node:url";
 export function checkConfig(env=process.env,mode="staging"){
  const results=[];
  const add=(name,ok,detail)=>results.push({name,ok,detail});
@@ -24,6 +25,9 @@ export function checkConfig(env=process.env,mode="staging"){
  }
  return results;
 }
+if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
 const mode=process.argv[2]||"staging";
 if(!["staging","production"].includes(mode)){console.error("Use staging or production");process.exitCode=1;}
 else{const results=checkConfig(process.env,mode);for(const row of results)console.log((row.ok?"OK":"FAIL")+" "+row.name+" — "+row.detail);if(results.some(r=>!r.ok))process.exitCode=1;}
+
+}
