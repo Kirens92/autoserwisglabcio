@@ -1,0 +1,22 @@
+# SEO Foundation 1.0 — bezpieczne wdrożenie
+
+Zmiany nie wymagają migracji danych, nowych zależności npm ani zmiany wyglądu.
+
+## Przed wdrożeniem
+
+- Zapisz SHA aktualnego wdrożenia produkcyjnego w Coolify i wykonaj kopię całego trwałego katalogu DATA_DIR (w tym uploads).
+- Uruchom osobną instancję testową z tej gałęzi, oddzielnym wolumenem, odrębnymi hasłami i SEO_NOINDEX=1. Ogranicz dostęp do testowej domeny (np. uwierzytelnieniem); noindex nie jest zabezpieczeniem dostępu.
+- Nie podłączaj środowiska testowego do produkcyjnego wolumenu ani nie uruchamiaj testowych zapisów do zewnętrznych usług.
+- Uruchom npm ci --ignore-scripts, npm run build, npm test oraz node --test scripts/seo-smoke.test.mjs. Test HTTP używa osobnego katalogu tymczasowego i nie zapisuje danych produkcyjnych.
+- Sprawdź ręcznie stronę główną, usługi, ECU/TCU, partnerów, realizacje, strony prawne, logowanie i edycję CMS, asystenta oraz MotoWarsztat.
+- Upewnij się, że działają prawdziwe adresy plików statycznych i stary adres /nowa-strona przekierowuje na /.
+- Przed produkcyjnym wdrożeniem zweryfikuj ustawienie robots w /admin/seo. Jeśli strona główna ma być indeksowana, wybierz Produkcyjna — index, follow i zapisz. Istniejący wolumen nie jest automatycznie nadpisywany.
+- Na produkcji SEO_NOINDEX musi być nieustawione lub 0. Zmierz stan wyjściowy w Search Console, po wdrożeniu sprawdź renderowanie i indeksację oraz ponownie prześlij sitemapę.
+
+## Rollback
+
+W razie regresji wdroż ponownie poprzedni zapisany commit/obraz Coolify. Nie usuwaj wolumenu CMS. Przywracaj dane z kopii tylko jeśli są uszkodzone i po sprawdzeniu, czy nie utracisz nowszych zmian.
+
+## Zakres dalszych prac
+
+Osobne zadania: pełny build i testy przeglądarkowe, synchronizacja metadanych przy nawigacji SPA, metadane ECU/TCU zgodne z CMS, przegląd Schema.org oraz danych publikowanych przez llms.txt, panel marketingowy i prerendering. Nie wprowadzamy tych zmian w pierwszej poprawce.
