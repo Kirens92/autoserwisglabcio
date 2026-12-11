@@ -331,6 +331,53 @@ function buildAiKnowledgeText() {
   ].join("\n");
 }
 
+function buildSeoAudit() {
+  const config = siteContent();
+  const business = config?.business || {};
+  const records = realizations();
+  const slugs = Array.isArray(records) ? records.filter(item => typeof item?.slug === "string" && item.slug.trim()).map(item => item.slug) : [];
+  const paths = [...new Set(["/", "/uslugi", "/ecu-tcu", "/partnerzy", "/realizacje", "/regulamin", "/polityka-prywatnosci", "/polityka-cookies", ...slugs.map(slug => "/realizacje/" + encodeURIComponent(slug))])];
+  const sitemap = buildSitemapXml();
+  const pages = paths.map(route => {
+    const seo = seoForPath(route);
+    const robots = SEO_NOINDEX ? "noindex, nofollow" : seo.robots;
+    return { path: route, ...seo, robots, status: seo.status || 200, inSitemap: sitemap.includes("<loc>" + xmlEscape(seo.canonical) + "</loc>") };
+  });
+  const titleCounts = new Map();
+  for (const page of pages) titleCounts.set(page.title, (titleCounts.get(page.title) || 0) + 1);
+  const rows = pages.map(page => ({
+    ...page,
+    issues: [
+      ...(page.robots.includes("noindex") ? ["Wyłączona indeksacja"] : []),
+      ...(page.status !== 200 ? ["Nieprawidłowy status"] : []),
+      ...(!page.inSitemap && !page.robots.includes("noindex") ? ["Brak w sitemap"] : []),
+      ...(page.title.length > 65 ? ["Długi tytuł — sprawdź podgląd"] : []),
+      ...(page.description.length > 165 ? ["Długi opis — sprawdź podgląd"] : []),
+      ...(titleCounts.get(page.title) > 1 ? ["Powielony tytuł"] : []),
+    ],
+  }));
+  const missingBusiness = ["phone", "email", "street", "postalCode", "city"].filter(key => typeof business[key] !== "string" || !business[key].trim());
+  const robotsFile = path.join(DIST, "robots.txt");
+  const robotsText = fs.existsSync(robotsFile) ? fs.readFileSync(robotsFile, "utf8") : "";
+  const serviceRecords = services();
+  return {
+    checkedAt: new Date().toISOString(),
+    stagingNoindex: SEO_NOINDEX,
+    pages: rows,
+    sitemapCount: (sitemap.match(/<loc>/g) || []).length,
+    serviceCount: Array.isArray(serviceRecords) ? serviceRecords.length : 0,
+    realizationCount: slugs.length,
+    checks: [
+      { label: "Indeksacja strony głównej", status: rows[0].robots.includes("noindex") ? "warning" : "ok", detail: rows[0].robots },
+      { label: "Plik robots.txt", status: robotsText.includes("Sitemap: " + SITE_ORIGIN + "/sitemap.xml") ? "ok" : "warning", detail: "Weryfikacja obecności odnośnika sitemap w pliku lokalnym." },
+      { label: "Dane kontaktowe firmy", status: missingBusiness.length ? "warning" : "ok", detail: missingBusiness.length ? "Brak: " + missingBusiness.join(", ") : "Telefon, e-mail i adres uzupełnione w CMS." },
+      { label: "Duplikaty adresów realizacji", status: new Set(slugs).size === slugs.length ? "ok" : "warning", detail: "Kontrola identycznych slugów zapisanych w CMS." },
+      { label: "Renderowanie treści", status: "manual", detail: "Sprawdź renderowanie Googlebot w Search Console. Ten audyt nie uruchamia przeglądarki." },
+      { label: "Widoczność w AI", status: "manual", detail: "Istnieje /llms.txt. Obecność w odpowiedziach AI wymaga osobnego testu." },
+    ],
+  };
+}
+
 function validServices(data) {
   return Array.isArray(data) && data.every((item) => item && typeof item.title === "string" && typeof item.description === "string" && typeof item.icon === "string" && (!item.items || (Array.isArray(item.items) && item.items.every((entry) => typeof entry === "string"))));
 }
@@ -553,6 +600,15 @@ const server = http.createServer(async (req, res) => {
     const ext = path.extname(target).toLowerCase();
     res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
     fs.createReadStream(target).pipe(res);
+    return;
+  }
+
+  if (url.pathname === "/api/admin/seo/audit") {
+    const headers = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
+    if (!isAdmin(req)) { sendJson(res, 401, { message: "Brak dostępu" }, headers); return; }
+    if (req.method !== "GET") { sendJson(res, 405, { message: "Niedozwolona metoda" }, { ...headers, allow: "GET" }); return; }
+    try { sendJson(res, 200, buildSeoAudit(), headers); }
+    catch { sendJson(res, 500, { message: "Nie udało się przeprowadzić audytu SEO." }, headers); }
     return;
   }
 
