@@ -42,7 +42,7 @@ try{
   }
   await page.goto(origin+"/",{waitUntil:"domcontentloaded"});
   if(name==="mobile"){
-   const menu=page.getByRole("button",{name:"Otwórz menu"});await menu.click();
+   const menu=page.locator(".home-menu-btn");await menu.click();
    assert.equal(await menu.getAttribute("aria-expanded"),"true");await menu.click();
   }
   assert.deepEqual(errors,[],name+" uncaught page errors");
