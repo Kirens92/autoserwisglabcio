@@ -16,6 +16,7 @@ import AdminRealizations from "./pages/AdminRealizations";
 import AdminSiteContent from "./pages/AdminSiteContent";
 import AdminSeoCenter from "./pages/AdminSeoCenter";
 import ServicesPage from "./pages/ServicesPage";
+import ServiceLandingPage from "./pages/ServiceLandingPage";
 import NewHomepage from "./pages/NewHomepage";
 import PartnersPage from "./pages/PartnersPage";
 import EcuTcuPage from "./pages/EcuTcuPage";
@@ -60,6 +61,7 @@ const App = () => (
           <Route path="/realizacje" element={<Realizations />} />
           <Route path="/realizacje/:slug" element={<RealizationDetail />} />
           <Route path="/uslugi" element={<ServicesPage />} />
+          <Route path="/uslugi/:slug" element={<ServiceLandingPage />} />
 
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
