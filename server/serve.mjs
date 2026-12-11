@@ -731,6 +731,7 @@ const server = http.createServer(async (req, res) => {
       if(size>65536){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
       let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
       if(input?.action==="enabled"){sendJson(res,200,aiAutomation.setEnabled(input.enabled),headers);return;}
+      if(input?.action==="topic"){sendJson(res,200,aiAutomation.addTopic(input.title,input.keywords),headers);return;}
       if(input?.action==="review"){sendJson(res,200,aiAutomation.review(input.id,input.decision,input.edited),headers);return;}
       if(input?.action==="run"){const result=await aiAutomation.run();sendJson(res,200,{...aiAutomation.status(),result},headers);return;}
       sendJson(res,400,{message:"Nieznana operacja"},headers);
