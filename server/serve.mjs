@@ -11,6 +11,7 @@ import { readKnowledge, publicKnowledge, saveKnowledge, knowledgeHtml, categorie
 import { createIndexNow, fingerprint } from "./seo-indexnow.mjs";
 import { createSeoMonitor } from "./seo-monitor.mjs";
 import { createContentOptimizer } from "./seo-content-optimizer.mjs";
+import { buildPublicSeo,jsonLd } from "./seo-public-render.mjs";
 const searchConsole = createSearchConsole();
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -162,11 +163,12 @@ function seoForPath(urlPath) {
   }
 
   if (normalized === "/ecu-tcu") {
+    const configured=ecuTcuContent()?.seo||{};
     return {
       canonical,
       robots: "index, follow",
-      title: "Naprawa i programowanie ECU TCU Ostrów Wielkopolski | Gl@bcio",
-      description: "Programowanie, diagnostyka, klonowanie i naprawa sterowników ECU oraz TCU. Oryginalny FLEX, OBD/BENCH/BOOT i obsługa wysyłkowa w całej Polsce.",
+      title: typeof configured.title==="string"&&configured.title.trim()?configured.title:"Naprawa i programowanie ECU TCU Ostrów Wielkopolski | Gl@bcio",
+      description: typeof configured.description==="string"&&configured.description.trim()?configured.description:"Programowanie, diagnostyka, klonowanie i naprawa sterowników ECU oraz TCU. Oryginalny FLEX, OBD/BENCH/BOOT i obsługa wysyłkowa w całej Polsce.",
     };
   }
 
@@ -278,18 +280,33 @@ function serveStatic(req, res) {
         const page = publishedLandingPages(DATA_DIR).find(p => "/uslugi/" + p.slug === rawPath.replace(/\/+$/, ""));
         if (page) html = html.replace(/<div\s+id="root">\s*<\/div>/i, () => '<div id="root">' + landingHtml(page) + '</div>');
       }
-      const normalized=rawPath.replace(/\/+$/, "");
+      const normalized=rawPath.replace(/\/+$/, "")||"/";
       if(seo.status!==404&&(normalized==="/poradniki"||normalized.startsWith("/poradniki/"))){
         const articles=publicKnowledge(DATA_DIR);
         const article=articles.find(a=>"/poradniki/"+a.slug===normalized);
         html=html.replace(/<div\s+id="root">\s*<\/div>/i,()=>'<div id="root">'+knowledgeHtml(articles,article,xmlEscape,SITE_ORIGIN,knowledgeLinks())+'</div>');
+      }
+      if(SEO_NOINDEX)html=html.replace(/<html\b/i,'<html data-seo-noindex="1"');
+      if(!seo.status&&!normalized.startsWith("/admin")&&["/","/uslugi","/ecu-tcu","/realizacje","/partnerzy","/poradniki"].some(p=>normalized===p||(p!=="/"&&normalized.startsWith(p+"/")))){
+        try{
+          const rendered=buildPublicSeo({route:normalized,origin:SITE_ORIGIN,site:siteContent(),services:services(),ecu:ecuTcuContent(),realizations:realizations(),landing:publishedLandingPages(DATA_DIR),articles:publicKnowledge(DATA_DIR),seo,escape:xmlEscape});
+          if(rendered.html)html=html.replace(/<div\s+id="root">\s*<\/div>/i,()=>'<div id="root">'+rendered.html+'</div>');
+          if(rendered.schema.length)html=html.replace(/<\/head>/i,()=>'<script id="seo-server-schema" type="application/ld+json">'+jsonLd({"@context":"https://schema.org","@graph":rendered.schema.map(({"@context":_context,...node})=>node)})+'</script></head>');
+          if(rendered.image){
+            html=html.replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,()=>'<meta property="og:image" content="'+xmlEscape(rendered.image)+'" />');
+            html=html.replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,()=>'<meta name="twitter:image" content="'+xmlEscape(rendered.image)+'" />');
+            html=html.replace(/<meta\s+property="og:image:(?:width|height|alt)"\s+content="[^"]*"\s*\/?>/gi,"");
+          }
+          if(normalized.startsWith("/poradniki/"))html=html.replace(/<meta\s+property="og:type"\s+content="[^"]*"\s*\/?>/i,'<meta property="og:type" content="article" />');
+        }catch(error){console.warn("Public SEO fallback: render failed");}
       }
       res.writeHead(seo.status || 200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", ...(seo.robots.includes("noindex") ? { "x-robots-tag": seo.robots } : {}) });
       res.end(html);
       return;
     }
 
-    res.writeHead(200, { "content-type": contentType });
+    const immutable=/^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/.test(urlPath);
+    res.writeHead(200, { "content-type": contentType, ...(immutable?{"cache-control":"public, max-age=31536000, immutable"}:{}) });
     res.end(data);
   });
 }
