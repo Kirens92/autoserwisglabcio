@@ -16,7 +16,7 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,3 +35,17 @@ jobs:
         run: npm test
       - name: HTTP smoke tests (production bundle)
         run: SEO_TEST_BUILT=1 node --test scripts/seo-smoke.test.mjs
+      - name: Install isolated browser test tooling
+        run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser smoke tests (isolated staging)
+        run: node scripts/seo-browser.mjs
+      - name: Upload browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seo-browser-screenshots
+          path: test-results/seo-browser/
+          if-no-files-found: ignore
+          retention-days: 7
