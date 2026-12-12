@@ -5,15 +5,24 @@ const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
 const allowedProperties = ["sc-domain:autoserwisglabcio.pl", "https://autoserwisglabcio.pl/"];
 const periods = [7, 28, 90];
 
-export function createSearchConsole({ env = process.env, request = globalThis.fetch, now = Date.now } = {}) {
+export function createSearchConsole({ env = process.env, request = globalThis.fetch, now = Date.now, oauth = null } = {}) {
   let token = null;
   let tokenPending = null;
   const cache = new Map();
   const pending = new Map();
   const property = env.GSC_PROPERTY || allowedProperties[0];
-  const configured = Boolean(env.GSC_SERVICE_ACCOUNT_JSON_B64 && allowedProperties.includes(property));
-  const status = () => ({ configured, property: allowedProperties.includes(property) ? property : null });
+  const serviceConfigured = Boolean(env.GSC_SERVICE_ACCOUNT_JSON_B64 && allowedProperties.includes(property));
+  const oauthState=()=>oauth?.status();
+  const mode=()=>oauthState()?.stored?"oauth":serviceConfigured?"service-account":"none";
+  const status = () => {const a=oauthState();return {configured:a?.stored?Boolean(a.ready&&a.connected&&!a.reauthorize&&!a.storageError):serviceConfigured,property:allowedProperties.includes(property)?property:null};};
+  let generation="";
+  function synchronize(){
+    const a=oauthState(),next=mode()+":"+(a?.revision||0)+":"+(a?.reauthorize||false);
+    if(next!==generation){generation=next;cache.clear();pending.clear();pairedCache=null;pairedPending=null;token=null;tokenPending=null;}
+    return generation;
+  }
   async function getToken() {
+    if(mode()==="oauth")return oauth.getToken();
     if (token && token.expires > now() + 60000) return token.value;
     if (tokenPending) return tokenPending;
     tokenPending = (async () => {
@@ -38,7 +47,7 @@ export function createSearchConsole({ env = process.env, request = globalThis.fe
       headers: { authorization: "Bearer " + access, "content-type": "application/json" },
       body: JSON.stringify({ startDate, endDate, dimensions, rowLimit, type: "web", dataState: "final" })
     });
-    if (response.status === 401) token = null;
+    if (response.status === 401) {token = null;oauth?.invalidate();}
     if (!response.ok) { const error = new Error("Search Console query failed"); error.upstreamStatus = response.status; throw error; }
     const result = await response.json();
     if (result.rows !== undefined && !Array.isArray(result.rows)) throw new Error("Invalid report");
@@ -49,7 +58,8 @@ export function createSearchConsole({ env = process.env, request = globalThis.fe
   }
   async function report(days) {
     if (!periods.includes(days)) throw new RangeError("Invalid period");
-    if (!configured) return { ...status(), state: "not-configured" };
+    const epoch=synchronize();
+    if (!status().configured) return { ...status(), state: "not-configured" };
     const existing = cache.get(days);
     if (existing && existing.until > now()) return existing.value;
     if (pending.has(days)) return pending.get(days);
@@ -68,25 +78,29 @@ export function createSearchConsole({ env = process.env, request = globalThis.fe
         query(access, startDate, endDate, ["page"], 50)
       ]);
       const value = { ...status(), state: "ready", startDate, endDate, fetchedAt: new Date(now()).toISOString(), totals: totals[0] || null, daily, queries, pages };
+      if(synchronize()!==epoch)throw Error("Authorization changed");
       cache.set(days, { value, until: now() + 15 * 60000 });
       return value;
     })();
     pending.set(days, task);
-    try { return await task; } finally { pending.delete(days); }
+    try { return await task; } finally { if(pending.get(days)===task)pending.delete(days); }
   }
   let pairedCache=null, pairedPending=null;
   async function queryPages(){
-    if(!configured)return {...status(),state:"not-configured",rows:[]};
+    const epoch=synchronize();
+    if(!status().configured)return {...status(),state:"not-configured",rows:[]};
     if(pairedCache&&pairedCache.until>now())return pairedCache.value;
     if(pairedPending)return pairedPending;
-    pairedPending=(async()=>{
+    const task=(async()=>{
       const base=await report(28);
       const access=await getToken();
       const rows=await query(access,base.startDate,base.endDate,["query","page"],1000);
       const value={state:"ready",startDate:base.startDate,endDate:base.endDate,rows};
+      if(synchronize()!==epoch)throw Error("Authorization changed");
       pairedCache={value,until:now()+15*60000};return value;
     })();
-    try{return await pairedPending;}finally{pairedPending=null;}
+    pairedPending=task;
+    try{return await task;}finally{if(pairedPending===task)pairedPending=null;}
   }
-  return { status, report, queryPages };
+  return { status, report, queryPages, authorization:()=>({mode:mode(),serviceAccount:serviceConfigured,oauth:oauthState()||null}) };
 }
