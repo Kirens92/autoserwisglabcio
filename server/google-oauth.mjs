@@ -4,6 +4,7 @@ import {randomBytes,createHash,createCipheriv,createDecipheriv,timingSafeEqual} 
 
 export const GSC_SCOPE="https://www.googleapis.com/auth/webmasters.readonly";
 export const GSC_CALLBACK="https://autoserwisglabcio.pl/api/admin/seo/google/callback";
+export const GSC_STAGING_CALLBACK="https://testowy.zarembatech.pl/api/admin/seo/google/callback";
 const tokenUrl="https://oauth2.googleapis.com/token",revokeUrl="https://oauth2.googleapis.com/revoke";
 const random=()=>randomBytes(32).toString("base64url");
 const digest=s=>createHash("sha256").update(s).digest("base64url");
@@ -14,9 +15,11 @@ export function createGoogleOAuth({dir,env=process.env,request=globalThis.fetch,
  const property=env.GSC_PROPERTY||properties[0],file=path.join(dir,"seo-google-oauth.enc.json");
  const clientId=env.GSC_OAUTH_CLIENT_ID||"",secret=env.GSC_OAUTH_CLIENT_SECRET||"",redirect=env.GSC_OAUTH_REDIRECT_URI||GSC_CALLBACK;
  const keyHex=env.GSC_OAUTH_ENCRYPTION_KEY||"";
- const ready=!staging&&clientId.endsWith(".apps.googleusercontent.com")&&Boolean(secret)&&/^[0-9a-f]{64}$/i.test(keyHex)&&redirect===GSC_CALLBACK&&properties.includes(property);
+ const stagingTest=staging&&env.GSC_OAUTH_STAGING_TEST==="1"&&redirect===GSC_STAGING_CALLBACK&&!env.GSC_SERVICE_ACCOUNT_JSON_B64;
+ const permitted=staging?stagingTest:env.GSC_OAUTH_STAGING_TEST!=="1"&&redirect===GSC_CALLBACK;
+ const ready=permitted&&clientId.endsWith(".apps.googleusercontent.com")&&Boolean(secret)&&/^[0-9a-f]{64}$/i.test(keyHex)&&properties.includes(property);
  const key=ready?Buffer.from(keyHex,"hex"):null;
- const aad=Buffer.from("glabcio-gsc-oauth-v1:"+clientId+":"+property);
+ const aad=Buffer.from("glabcio-gsc-oauth-v1:"+clientId+":"+property+(staging?":staging":""));
  let pending=null,access=null,refreshing=null,mutating=false,revision=0;
  function stored(){return fs.existsSync(file);}
  function read(){
@@ -39,7 +42,7 @@ export function createGoogleOAuth({dir,env=process.env,request=globalThis.fetch,
  function status(){
   let value=null,storageError=false;
   if(ready){try{value=read();}catch{storageError=true;}}
-  return {ready,staging,connected:Boolean(value),stored:stored(),storageError,reauthorize:Boolean(value?.reauthorize),connectedAt:value?.connectedAt||null,revision};
+  return {ready,staging,stagingTest,connected:Boolean(value),stored:stored(),storageError,reauthorize:Boolean(value?.reauthorize),connectedAt:value?.connectedAt||null,revision};
  }
  function begin(session){
   if(!ready)throw fail("OAuth nie jest skonfigurowany lub jest zablokowany.",409);
