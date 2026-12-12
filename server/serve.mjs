@@ -770,7 +770,8 @@ const server = http.createServer(async (req, res) => {
   if(url.pathname==="/api/admin/seo/google/callback"){
     const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow","referrer-policy":"no-referrer","set-cookie":"gsc_oauth_proof=; HttpOnly; Secure; SameSite=Lax; Path=/api/admin/seo/google/callback; Max-Age=0"};
     if(req.method!=="GET"){sendJson(res,405,{message:"Niedozwolona metoda"},headers);return;}
-    if(SEO_NOINDEX){sendJson(res,403,{message:"OAuth zablokowany na stagingu."},headers);return;}
+    if(SEO_NOINDEX&&!googleOAuth.status().stagingTest){sendJson(res,403,{message:"OAuth zablokowany na stagingu."},headers);return;}
+    if(SEO_NOINDEX&&req.headers.host!=="testowy.zarembatech.pl"){sendJson(res,403,{message:"Niedozwolona domena testowa."},headers);return;}
     let result="error";
     try{
       const answer=await googleOAuth.complete({state:url.searchParams.get("state"),proof:getCookie(req,"gsc_oauth_proof"),code:url.searchParams.get("code"),denied:url.searchParams.has("error")});
@@ -785,7 +786,8 @@ const server = http.createServer(async (req, res) => {
     const action=url.pathname.split("/").pop();
     if(req.method!==(action==="status"?"GET":"POST")){sendJson(res,405,{message:"Niedozwolona metoda"},headers);return;}
     if(action==="status"){sendJson(res,200,searchConsole.authorization(),headers);return;}
-    if(SEO_NOINDEX){sendJson(res,403,{message:"OAuth zablokowany na stagingu."},headers);return;}
+    if(SEO_NOINDEX&&!googleOAuth.status().stagingTest){sendJson(res,403,{message:"OAuth zablokowany na stagingu."},headers);return;}
+    if(SEO_NOINDEX&&req.headers.host!=="testowy.zarembatech.pl"){sendJson(res,403,{message:"Niedozwolona domena testowa."},headers);return;}
     if(!trustedSeoWrite(req)||!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,403,{message:"Niedozwolone źródło żądania."},headers);return;}
     try{
       if(action==="connect"){
@@ -804,7 +806,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method !== "GET") { sendJson(res, 405, { message: "Niedozwolona metoda" }, { ...headers, allow: "GET" }); return; }
     const days = Number(url.searchParams.get("days") || "28");
     if (![7, 28, 90].includes(days)) { sendJson(res, 400, { message: "Nieprawidłowy okres." }, headers); return; }
-    if (SEO_NOINDEX) { sendJson(res, 200, { configured: false, state: "staging-disabled" }, headers); return; }
+    if (SEO_NOINDEX && (!googleOAuth.status().stagingTest || req.headers.host!=="testowy.zarembatech.pl")) { sendJson(res, 200, { configured: false, state: "staging-disabled" }, headers); return; }
     try { sendJson(res, 200, await searchConsole.report(days), headers); }
     catch (error) {
       const message = error.upstreamStatus === 403 ? "Brak dostępu do usługi Google Search Console. Sprawdź uprawnienia konta i włączenie API." : error.upstreamStatus === 429 ? "Limit zapytań Google. Spróbuj później." : "Nie udało się pobrać danych. Sprawdź konfigurację konta i dostępność API.";
