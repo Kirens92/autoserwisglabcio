@@ -776,7 +776,11 @@ const server = http.createServer(async (req, res) => {
     try{
       const answer=await googleOAuth.complete({state:url.searchParams.get("state"),proof:getCookie(req,"gsc_oauth_proof"),code:url.searchParams.get("code"),denied:url.searchParams.has("error")});
       result=answer.state;
-    }catch(error){result=error.status===403?"invalid":"error";}
+    }catch(error){
+      const allowed=["flow-unavailable","flow-expired","state-mismatch","proof-missing","property-forbidden","property-not-found","google-unauthorized","property-check-failed"];
+      result=allowed.includes(error.oauthReason)?error.oauthReason:error.status===403?"invalid":"error";
+      console.warn("GSC OAuth callback: "+result);
+    }
     res.writeHead(303,{...headers,location:"/admin/seo-center?gsc="+result});res.end();return;
   }
 
