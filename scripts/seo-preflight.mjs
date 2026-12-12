@@ -17,13 +17,16 @@ export function checkConfig(env=process.env,mode="staging"){
   add("INDEXNOW_ENABLED",env.INDEXNOW_ENABLED!=="1"&&!env.INDEXNOW_KEY,"Bez klucza i wysyłki IndexNow.");
   add("GSC_SERVICE_ACCOUNT_JSON_B64",!env.GSC_SERVICE_ACCOUNT_JSON_B64,"Nie kopiuj danych dostępowych Google.");
   add("GOOGLE_PLACES_API_KEY",!env.GOOGLE_PLACES_API_KEY,"Nie kopiuj klucza Google Places.");
-  add("GSC_OAUTH",!env.GSC_OAUTH_CLIENT_ID&&!env.GSC_OAUTH_CLIENT_SECRET&&!env.GSC_OAUTH_ENCRYPTION_KEY&&!env.GSC_OAUTH_REDIRECT_URI,"Nie kopiuj sekretów OAuth na staging.");
+  const oauthTest=env.GSC_OAUTH_STAGING_TEST==="1";
+  const oauthEmpty=!env.GSC_OAUTH_CLIENT_ID&&!env.GSC_OAUTH_CLIENT_SECRET&&!env.GSC_OAUTH_ENCRYPTION_KEY&&!env.GSC_OAUTH_REDIRECT_URI;
+  add("GSC_OAUTH",oauthTest?(String(env.GSC_OAUTH_CLIENT_ID||"").endsWith(".apps.googleusercontent.com")&&Boolean(env.GSC_OAUTH_CLIENT_SECRET)&&/^[0-9a-f]{64}$/i.test(env.GSC_OAUTH_ENCRYPTION_KEY||"")&&env.GSC_OAUTH_REDIRECT_URI==="https://testowy.zarembatech.pl/api/admin/seo/google/callback"&&!env.GSC_SERVICE_ACCOUNT_JSON_B64&&["sc-domain:autoserwisglabcio.pl","https://autoserwisglabcio.pl/"].includes(env.GSC_PROPERTY||"sc-domain:autoserwisglabcio.pl")):oauthEmpty,"Domyślnie OAuth wyłączony; kontrolowany test wymaga odrębnego klienta i klucza staging.");
  }else{
   add("AI_SEO_RUN",env.AI_SEO_RUN!=="1"||(env.AI_SEO_FREE_TIER_CONFIRMED==="1"&&Boolean(env.AI_SEO_GEMINI_KEY)),"Wymagana ręczna weryfikacja Free Tier; brak płatnego fallbacku.");
   add("INDEXNOW_ENABLED",env.INDEXNOW_ENABLED!=="1"||/^[A-Za-z0-9-]{8,128}$/.test(env.INDEXNOW_KEY||""),"Wymagany poprawny klucz, jeśli integracja włączona.");
   let gscOk=true;if(env.GSC_SERVICE_ACCOUNT_JSON_B64){try{const key=JSON.parse(Buffer.from(env.GSC_SERVICE_ACCOUNT_JSON_B64,"base64").toString("utf8"));gscOk=key.type==="service_account"&&typeof key.client_email==="string"&&typeof key.private_key==="string"&&["sc-domain:autoserwisglabcio.pl","https://autoserwisglabcio.pl/"].includes(env.GSC_PROPERTY||"sc-domain:autoserwisglabcio.pl");}catch{gscOk=false;}}
   add("GSC",gscOk,"Sprawdzenie formatu klucza i właściwości, nie dostępu do Google.");
   const oauthSet=Boolean(env.GSC_OAUTH_CLIENT_ID||env.GSC_OAUTH_CLIENT_SECRET||env.GSC_OAUTH_ENCRYPTION_KEY||env.GSC_OAUTH_REDIRECT_URI);
+  add("GSC_OAUTH_STAGING_TEST",env.GSC_OAUTH_STAGING_TEST!=="1","Flaga testowa musi być wyłączona na produkcji.");
   add("GSC_OAUTH",!oauthSet||(String(env.GSC_OAUTH_CLIENT_ID||"").endsWith(".apps.googleusercontent.com")&&Boolean(env.GSC_OAUTH_CLIENT_SECRET)&&/^[0-9a-f]{64}$/i.test(env.GSC_OAUTH_ENCRYPTION_KEY||"")&&(!env.GSC_OAUTH_REDIRECT_URI||env.GSC_OAUTH_REDIRECT_URI==="https://autoserwisglabcio.pl/api/admin/seo/google/callback")&&["sc-domain:autoserwisglabcio.pl","https://autoserwisglabcio.pl/"].includes(env.GSC_PROPERTY||"sc-domain:autoserwisglabcio.pl")),"Kompletna konfiguracja klienta OAuth i szyfrowania; nie potwierdza dostępu do Google.");
  }
  return results;
