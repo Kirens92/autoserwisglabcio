@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { createSearchConsole } from "../server/search-console.mjs";
-import { createGoogleOAuth,GSC_SCOPE,GSC_CALLBACK } from "../server/google-oauth.mjs";
+import { createGoogleOAuth,GSC_SCOPE,GSC_CALLBACK,GSC_STAGING_CALLBACK } from "../server/google-oauth.mjs";
 import { createAiAutomation } from "../server/seo-ai-automation.mjs";
 import { saveKnowledge,publicKnowledge } from "../server/seo-knowledge.mjs";
 import { createIndexNow,fingerprint } from "../server/seo-indexnow.mjs";
@@ -58,7 +58,7 @@ async function fixture(t, { noindex = false, robots = "index, follow", publicCon
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
   const child = spawn(process.execPath, ["server/serve.mjs"], {
-    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", INDEXNOW_ENABLED:"0", INDEXNOW_KEY:"", SEO_MONITOR_ENABLED:"0", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_OAUTH_CLIENT_ID:"", GSC_OAUTH_CLIENT_SECRET:"", GSC_OAUTH_ENCRYPTION_KEY:"", GSC_OAUTH_REDIRECT_URI:"", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
+    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", INDEXNOW_ENABLED:"0", INDEXNOW_KEY:"", SEO_MONITOR_ENABLED:"0", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_OAUTH_STAGING_TEST:"0", GSC_OAUTH_CLIENT_ID:"", GSC_OAUTH_CLIENT_SECRET:"", GSC_OAUTH_ENCRYPTION_KEY:"", GSC_OAUTH_REDIRECT_URI:"", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -604,4 +604,23 @@ test("OAuth endpoints require administrator and remain disabled on staging",asyn
  const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
  const status=await(await get(prefix+"status",{headers})).json();assert.equal(status.oauth.staging,true);assert.equal(status.oauth.ready,false);
  for(const action of ["connect","disconnect"])assert.equal((await get(prefix+action,{method:"POST",headers,body:"{}"})).status,403);
+});
+
+test("Explicit staging OAuth opt-in is limited to exact staging callback and separate configuration",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"gsc-stage-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={DATA_DIR:dir,SEO_NOINDEX:"1",ADMIN_LOGIN:"test",ADMIN_PASSWORD:"fixture-password",SESSION_SECRET:"x".repeat(32),GSC_OAUTH_STAGING_TEST:"1",GSC_OAUTH_CLIENT_ID:"test.apps.googleusercontent.com",GSC_OAUTH_CLIENT_SECRET:"fixture",GSC_OAUTH_ENCRYPTION_KEY:"ab".repeat(32),GSC_OAUTH_REDIRECT_URI:GSC_STAGING_CALLBACK};
+ const time=Date.parse("2026-12-01T04:00:00Z");
+ const opts={dir,env,staging:true,now:()=>time,request:async()=>{throw Error("No outbound requests");}};
+ const oauth=createGoogleOAuth(opts);
+ assert.equal(oauth.status().ready,true);
+ assert.equal(oauth.status().stagingTest,true);
+ const flow=oauth.begin(String(time+600000)+".fixture");
+ assert.equal(new URL(flow.url).searchParams.get("redirect_uri"),GSC_STAGING_CALLBACK);
+ for(const overrides of [{GSC_OAUTH_STAGING_TEST:"0"},{GSC_OAUTH_REDIRECT_URI:GSC_CALLBACK},{GSC_OAUTH_REDIRECT_URI:"https://other.invalid/api/admin/seo/google/callback"},{GSC_SERVICE_ACCOUNT_JSON_B64:"fixture"}]){
+  assert.equal(createGoogleOAuth({...opts,env:{...env,...overrides}}).status().ready,false);
+ }
+ assert.equal(createGoogleOAuth({...opts,staging:false}).status().ready,false);
+ assert.equal(checkConfig(env,"staging").find(x=>x.name==="GSC_OAUTH").ok,true);
+ assert.equal(checkConfig({...env,GSC_OAUTH_REDIRECT_URI:GSC_CALLBACK},"staging").find(x=>x.name==="GSC_OAUTH").ok,false);
+ assert.equal(checkConfig(env,"production").find(x=>x.name==="GSC_OAUTH_STAGING_TEST").ok,false);
 });
