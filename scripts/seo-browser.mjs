@@ -63,6 +63,7 @@ try{
  await page.getByRole("heading",{name:"Wszystko w jednym panelu."}).waitFor();
  await page.goto(origin+"/admin/seo-center");
  await page.getByRole("heading",{name:"Centrum widoczności"}).waitFor();
+ assert.equal(await page.locator("header").filter({hasText:"SEO & Marketing Center"}).evaluate(el=>getComputedStyle(el).position),"relative","SEO header must not overlay scrolling reports");
  for(const [tab,heading] of [["Local SEO i AI","Local SEO & AI Visibility"],["Search Console","Google Search Console"],["Podstrony SEO","Podstrony usługowe SEO"],["AI Automation","AI Automation Center"],["Baza wiedzy","Gl@bcio Knowledge Center"],["Indeksacja i Health","Indeksacja i SEO Health Monitor"],["Content Optimizer","Content Optimizer & Automation Overview"],["Integracje i narzędzia","Narzędzia bez płatnych abonamentów"]]){
   await page.getByRole("button",{name:tab,exact:true}).click();
   await page.getByRole("heading",{name:heading,exact:true}).waitFor();
