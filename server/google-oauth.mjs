@@ -45,7 +45,8 @@ export function createGoogleOAuth({dir,env=process.env,request=globalThis.fetch,
   if(!ready)throw fail("OAuth nie jest skonfigurowany lub jest zablokowany.",409);
   if(stored()||mutating)throw fail("Najpierw rozłącz istniejące konto.",409);
   const state=random(),proof=random(),verifier=randomBytes(48).toString("base64url");
-  pending={state,proofHash:digest(proof),verifier,expires:now()+10*60000,sessionHash:digest(session)};
+  const expiry=Number(session.split(".")[0]);if(!Number.isFinite(expiry)||expiry<=now())throw fail("Sesja wygasła.",403);
+  pending={state,proofHash:digest(proof),verifier,expires:Math.min(now()+10*60000,expiry),sessionHash:digest(session)};
   const url=new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search=new URLSearchParams({client_id:clientId,redirect_uri:redirect,response_type:"code",scope:GSC_SCOPE,access_type:"offline",prompt:"consent",state,code_challenge:digest(verifier),code_challenge_method:"S256"}).toString();
   return {url:url.href,proof};
