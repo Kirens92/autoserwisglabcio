@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { createSearchConsole } from "../server/search-console.mjs";
+import { createGoogleOAuth,GSC_SCOPE,GSC_CALLBACK } from "../server/google-oauth.mjs";
 import { createAiAutomation } from "../server/seo-ai-automation.mjs";
 import { saveKnowledge,publicKnowledge } from "../server/seo-knowledge.mjs";
 import { createIndexNow,fingerprint } from "../server/seo-indexnow.mjs";
@@ -57,7 +58,7 @@ async function fixture(t, { noindex = false, robots = "index, follow", publicCon
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
   const child = spawn(process.execPath, ["server/serve.mjs"], {
-    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", INDEXNOW_ENABLED:"0", INDEXNOW_KEY:"", SEO_MONITOR_ENABLED:"0", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
+    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", INDEXNOW_ENABLED:"0", INDEXNOW_KEY:"", SEO_MONITOR_ENABLED:"0", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_OAUTH_CLIENT_ID:"", GSC_OAUTH_CLIENT_SECRET:"", GSC_OAUTH_ENCRYPTION_KEY:"", GSC_OAUTH_REDIRECT_URI:"", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -541,4 +542,66 @@ test("SEO API matrix rejects anonymous access, malformed cookies and cross-origi
   const r=await get("/api/admin/seo/"+route,{method:"POST",headers,body:"{}"});assert.equal(r.status,403,route);
  }
  assert.equal((await get("/")).status,200);
+});
+
+test("Google OAuth uses PKCE, readonly offline consent, encrypted storage and refresh after restart",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"gsc-oauth-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={GSC_OAUTH_CLIENT_ID:"fixture.apps.googleusercontent.com",GSC_OAUTH_CLIENT_SECRET:"fake-client-secret",GSC_OAUTH_ENCRYPTION_KEY:"ab".repeat(32)};
+ let time=Date.parse("2026-12-01T04:00:00Z"),refreshes=0,revocations=0,exchanges=0,grantExpired=false,challenge;
+ const request=async(url,options)=>{
+  if(url==="https://oauth2.googleapis.com/token"){
+   assert.equal(options.body.get("client_secret"),"fake-client-secret");
+   if(options.body.get("grant_type")==="authorization_code"){
+    exchanges++;const {createHash}=await import("node:crypto");assert.equal(createHash("sha256").update(options.body.get("code_verifier")).digest("base64url"),challenge);
+    assert.equal(options.body.get("redirect_uri"),GSC_CALLBACK);
+    return Response.json({access_token:"initial-access",refresh_token:"fixture-refresh-secret",expires_in:3600,scope:GSC_SCOPE,token_type:"Bearer"});
+   }
+   refreshes++;assert.equal(options.body.get("refresh_token"),"fixture-refresh-secret");
+   if(grantExpired)return Response.json({error:"invalid_grant"},{status:400});
+   return Response.json({access_token:"refreshed-access",expires_in:3600,token_type:"Bearer"});
+  }
+  if(url==="https://oauth2.googleapis.com/revoke"){revocations++;assert.equal(options.body.get("token"),"fixture-refresh-secret");return new Response(null,{status:200});}
+  assert.equal(url,"https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aautoserwisglabcio.pl");assert.equal(options.headers.authorization,"Bearer initial-access");return Response.json({siteUrl:"sc-domain:autoserwisglabcio.pl",permissionLevel:"siteOwner"});
+ };
+ const opts={dir,env,request,now:()=>time};
+ let oauth=createGoogleOAuth(opts);
+ const session=String(time+3600000)+".fixture";
+ assert.throws(()=>createGoogleOAuth({...opts,staging:true}).begin(session),/zablokowany/);
+ const flow=oauth.begin(session),url=new URL(flow.url);challenge=url.searchParams.get("code_challenge");
+ assert.equal(url.searchParams.get("scope"),GSC_SCOPE);assert.equal(url.searchParams.get("access_type"),"offline");assert.equal(url.searchParams.get("code_challenge_method"),"S256");assert.ok(!flow.url.includes("fake-client-secret"));
+ const state=url.searchParams.get("state");
+ await assert.rejects(oauth.complete({state,proof:"wrong",code:"fixture"}));
+ assert.equal(exchanges,0);
+ await oauth.complete({state,proof:flow.proof,code:"fixture"});
+ await assert.rejects(oauth.complete({state,proof:flow.proof,code:"fixture"}));
+ assert.equal(await oauth.getToken(),"initial-access");
+ const disk=await readFile(join(dir,"seo-google-oauth.enc.json"),"utf8");assert.ok(!disk.includes("fixture-refresh-secret"));assert.ok(!disk.includes("initial-access"));assert.ok(!JSON.stringify(oauth.status()).includes("fixture-refresh-secret"));
+ assert.equal(createGoogleOAuth({...opts,env:{...env,GSC_OAUTH_ENCRYPTION_KEY:"cd".repeat(32)}}).status().storageError,true);
+ oauth=createGoogleOAuth(opts);assert.equal(oauth.status().connected,true);
+ assert.deepEqual(await Promise.all([oauth.getToken(),oauth.getToken()]),["refreshed-access","refreshed-access"]);assert.equal(refreshes,1);
+ time+=3600000;grantExpired=true;
+ await assert.rejects(oauth.getToken());assert.equal(oauth.status().reauthorize,true);
+ const result=await oauth.disconnect();assert.equal(result.revoked,true);assert.equal(revocations,1);assert.equal(oauth.status().stored,false);
+ const expired=oauth.begin(String(time+60000)+".fixture");time+=61000;
+ await assert.rejects(oauth.complete({state:new URL(expired.url).searchParams.get("state"),proof:expired.proof,code:"fixture"}));
+ assert.equal(exchanges,1);
+});
+test("OAuth GSC reports do not retain cached data after disconnect",async()=>{
+ let connected=true,revision=1,calls=0;
+ const oauth={status:()=>({ready:true,stored:connected,connected,revision}),getToken:async()=>"oauth-fixture",invalidate:()=>{}};
+ const api=createSearchConsole({env:{},oauth,request:async(url,opts)=>{calls++;assert.equal(opts.headers.authorization,"Bearer oauth-fixture");return Response.json({rows:[]});}});
+ assert.equal((await api.report(28)).state,"ready");assert.equal(calls,4);
+ connected=false;revision++;
+ assert.equal((await api.report(28)).state,"not-configured");assert.equal(calls,4);
+});
+test("OAuth endpoints require administrator and remain disabled on staging",async t=>{
+ const get=await fixture(t,{noindex:true});
+ const prefix="/api/admin/seo/google/";
+ assert.equal((await get(prefix+"status")).status,401);
+ assert.equal((await get(prefix+"connect",{method:"POST"})).status,401);
+ assert.equal((await get(prefix+"callback?state=bad&code=bad")).status,403);
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+ const status=await(await get(prefix+"status",{headers})).json();assert.equal(status.oauth.staging,true);assert.equal(status.oauth.ready,false);
+ for(const action of ["connect","disconnect"])assert.equal((await get(prefix+action,{method:"POST",headers,body:"{}"})).status,403);
 });
