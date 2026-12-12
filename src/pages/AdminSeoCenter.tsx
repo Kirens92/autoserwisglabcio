@@ -29,7 +29,7 @@ export default function AdminSeoCenter() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
   const [issuesOnly, setIssuesOnly] = useState(false);
-  const [tab, setTab] = useState<"audit" | "keywords" | "gsc" | "landing" | "automation" | "knowledge" | "health" | "optimizer" | "tools">("audit");
+  const [tab, setTab] = useState<"audit" | "keywords" | "gsc" | "landing" | "automation" | "knowledge" | "health" | "optimizer" | "tools">(()=>new URLSearchParams(window.location.search).has("gsc")?"gsc":"audit");
   const refresh = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError("");
