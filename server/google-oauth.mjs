@@ -42,7 +42,7 @@ export function createGoogleOAuth({dir,env=process.env,request=globalThis.fetch,
  function status(){
   let value=null,storageError=false;
   if(ready){try{value=read();}catch{storageError=true;}}
-  return {ready,staging,stagingTest,connected:Boolean(value),stored:stored(),storageError,reauthorize:Boolean(value?.reauthorize),connectedAt:value?.connectedAt||null,revision};
+  return {ready,staging,stagingTest,property,connected:Boolean(value),stored:stored(),storageError,reauthorize:Boolean(value?.reauthorize),connectedAt:value?.connectedAt||null,revision};
  }
  function begin(session){
   if(!ready)throw fail("OAuth nie jest skonfigurowany lub jest zablokowany.",409);
@@ -65,7 +65,11 @@ export function createGoogleOAuth({dir,env=process.env,request=globalThis.fetch,
  }
  const cacheToken=v=>({value:v.access_token,expires:now()+Math.min(v.expires_in,3600)*1000});
  async function complete({state,proof,code,denied=false}){
-  if(!ready||mutating||!pending||pending.expires<now()||!equal(state,pending.state)||!proof||!equal(digest(proof),pending.proofHash))throw fail("Nieprawidłowa lub wygasła autoryzacja.",403);
+  const diagnostic=(reason)=>Object.assign(fail("Nieprawidłowa lub wygasła autoryzacja.",403),{oauthReason:reason});
+  if(!ready||mutating)throw diagnostic("flow-unavailable");
+  if(!pending||pending.expires<now())throw diagnostic("flow-expired");
+  if(!equal(state,pending.state))throw diagnostic("state-mismatch");
+  if(!proof||!equal(digest(proof),pending.proofHash))throw diagnostic("proof-missing");
   const flow=pending;pending=null;
   if(denied)return {state:"denied"};
   if(typeof code!=="string"||!code||code.length>4096||stored())throw fail("Nieprawidłowa autoryzacja.");
@@ -74,9 +78,9 @@ export function createGoogleOAuth({dir,env=process.env,request=globalThis.fetch,
    const v=await exchange({grant_type:"authorization_code",code,redirect_uri:redirect,code_verifier:flow.verifier});
    if(typeof v.refresh_token!=="string"||!v.refresh_token||v.scope!==GSC_SCOPE)throw Error("Missing offline permission");
    const check=await request("https://www.googleapis.com/webmasters/v3/sites/"+encodeURIComponent(property),{redirect:"error",signal:AbortSignal.timeout(12000),headers:{authorization:"Bearer "+v.access_token}});
-   if(!check.ok)throw fail("Brak dostępu do właściwości warsztatu.",403);
+   if(!check.ok)throw Object.assign(fail("Nie udało się potwierdzić właściwości warsztatu.",403),{oauthReason:check.status===403?"property-forbidden":check.status===404?"property-not-found":check.status===401?"google-unauthorized":"property-check-failed"});
    const site=await check.json();
-   if(site.siteUrl!==property||!["siteOwner","siteFullUser","siteRestrictedUser"].includes(site.permissionLevel))throw fail("Brak dostępu do właściwości warsztatu.",403);
+   if(site.siteUrl!==property||!["siteOwner","siteFullUser","siteRestrictedUser"].includes(site.permissionLevel))throw Object.assign(fail("Brak dostępu do właściwości warsztatu.",403),{oauthReason:"property-forbidden"});
    write({refreshToken:v.refresh_token,connectedAt:new Date(now()).toISOString(),reauthorize:false});access=cacheToken(v);revision++;return {state:"connected"};
   }finally{mutating=false;}
  }
