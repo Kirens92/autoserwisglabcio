@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
 
-type Authorization = {mode:"oauth"|"service-account"|"none";serviceAccount:boolean;oauth:{ready:boolean;staging:boolean;connected:boolean;stored:boolean;storageError:boolean;reauthorize:boolean;connectedAt:string|null}|null};
+type Authorization = {mode:"oauth"|"service-account"|"none";serviceAccount:boolean;oauth:{ready:boolean;staging:boolean;stagingTest:boolean;connected:boolean;stored:boolean;storageError:boolean;reauthorize:boolean;connectedAt:string|null}|null};
 type Metric = { key: string; clicks: number; impressions: number; ctr: number; position: number };
 type Report = { configured: boolean; property?: string; state: "ready" | "not-configured" | "staging-disabled"; startDate?: string; endDate?: string; fetchedAt?: string; totals?: Metric | null; daily?: Metric[]; queries?: Metric[]; pages?: Metric[] };
 const panel = "border border-white/10 bg-[#0b0c0b] p-5";
@@ -72,7 +72,8 @@ export default function SeoSearchConsole() {
     <section className={panel}>
       <h3 className="text-lg font-bold">Autoryzacja Google OAuth 2.0</h3>
       <p className="mt-2 text-sm text-white/60">Połączenie konta z dostępem do właściwości warsztatu. Wyłącznie odczyt danych Search Console, nie logowanie do CMS.</p>
-      {auth&&<><p className="mt-3 text-sm text-[#e0ad31]">{auth.oauth?.staging?"OAuth zablokowany na stagingu.":auth.oauth?.storageError?"Nie można odszyfrować magazynu. Sprawdź konfigurację klucza.":auth.oauth?.reauthorize?"Google wymaga ponownej autoryzacji. Rozłącz i połącz konto ponownie.":auth.oauth?.connected?"Konto Google połączone.":auth.oauth?.ready?"Gotowy do połączenia.":"Brak konfiguracji OAuth w Coolify."}</p>
+      {auth&&<><p className="mt-3 text-sm text-[#e0ad31]">{auth.oauth?.staging&&!auth.oauth.stagingTest?"OAuth zablokowany na stagingu.":auth.oauth?.storageError?"Nie można odszyfrować magazynu. Sprawdź konfigurację klucza.":auth.oauth?.reauthorize?"Google wymaga ponownej autoryzacji. Rozłącz i połącz konto ponownie.":auth.oauth?.connected?"Konto Google połączone.":auth.oauth?.ready?"Gotowy do połączenia.":"Brak konfiguracji OAuth w Coolify."}</p>
+      {auth.oauth?.stagingTest&&<p className="mt-2 text-sm text-[#e0ad31]">Kontrolowany test OAuth: tylko ręczny odczyt GSC. Noindex i pozostałe blokady pozostają aktywne.</p>}
       <p className="mt-1 text-xs text-white/50">Metoda: {auth.mode==="oauth"?"OAuth 2.0":auth.mode==="service-account"?"Service Account":"Brak"} · Service Account: {auth.serviceAccount?"skonfigurowany":"brak"}</p>
       {auth.oauth?.connectedAt&&<p className="mt-1 text-xs text-white/50">Połączono: {new Date(auth.oauth.connectedAt).toLocaleString("pl-PL")}</p>}
       <div className="mt-4 flex flex-wrap gap-2"><button className={action} disabled={authBusy||!auth.oauth?.ready||auth.oauth.stored} onClick={()=>void changeAuth("connect")}>Połącz z Google</button><button className={action} disabled={authBusy||!auth.oauth?.ready||!auth.oauth.stored||auth.oauth.storageError} onClick={()=>void changeAuth("disconnect")}>Rozłącz konto Google</button><a className={action} href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">Zarządzaj zgodami Google</a></div></>}
