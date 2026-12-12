@@ -570,7 +570,8 @@ test("Google OAuth uses PKCE, readonly offline consent, encrypted storage and re
  const flow=oauth.begin(session),url=new URL(flow.url);challenge=url.searchParams.get("code_challenge");
  assert.equal(url.searchParams.get("scope"),GSC_SCOPE);assert.equal(url.searchParams.get("access_type"),"offline");assert.equal(url.searchParams.get("code_challenge_method"),"S256");assert.ok(!flow.url.includes("fake-client-secret"));
  const state=url.searchParams.get("state");
- await assert.rejects(oauth.complete({state,proof:"wrong",code:"fixture"}));
+ await assert.rejects(oauth.complete({state:"wrong",proof:flow.proof,code:"fixture"}),{oauthReason:"state-mismatch"});
+ await assert.rejects(oauth.complete({state,proof:"wrong",code:"fixture"}),{oauthReason:"proof-missing"});
  assert.equal(exchanges,0);
  await oauth.complete({state,proof:flow.proof,code:"fixture"});
  await assert.rejects(oauth.complete({state,proof:flow.proof,code:"fixture"}));
@@ -583,7 +584,7 @@ test("Google OAuth uses PKCE, readonly offline consent, encrypted storage and re
  await assert.rejects(oauth.getToken());assert.equal(oauth.status().reauthorize,true);
  const result=await oauth.disconnect();assert.equal(result.revoked,true);assert.equal(revocations,1);assert.equal(oauth.status().stored,false);
  const expired=oauth.begin(String(time+60000)+".fixture");time+=61000;
- await assert.rejects(oauth.complete({state:new URL(expired.url).searchParams.get("state"),proof:expired.proof,code:"fixture"}));
+ await assert.rejects(oauth.complete({state:new URL(expired.url).searchParams.get("state"),proof:expired.proof,code:"fixture"}),{oauthReason:"flow-expired"});
  assert.equal(exchanges,1);
 });
 test("OAuth GSC reports do not retain cached data after disconnect",async()=>{
@@ -623,4 +624,17 @@ test("Explicit staging OAuth opt-in is limited to exact staging callback and sep
  assert.equal(checkConfig(env,"staging").find(x=>x.name==="GSC_OAUTH").ok,true);
  assert.equal(checkConfig({...env,GSC_OAUTH_REDIRECT_URI:GSC_CALLBACK},"staging").find(x=>x.name==="GSC_OAUTH").ok,false);
  assert.equal(checkConfig(env,"production").find(x=>x.name==="GSC_OAUTH_STAGING_TEST").ok,false);
+});
+
+test("OAuth distinguishes Google property access errors from browser flow failures",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"gsc-property-errors-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={GSC_OAUTH_CLIENT_ID:"fixture.apps.googleusercontent.com",GSC_OAUTH_CLIENT_SECRET:"fixture",GSC_OAUTH_ENCRYPTION_KEY:"ab".repeat(32)};
+ const time=Date.parse("2026-12-01T04:00:00Z");
+ let status=403;
+ const oauth=createGoogleOAuth({dir,env,now:()=>time,request:async url=>url==="https://oauth2.googleapis.com/token"?Response.json({access_token:"fixture",refresh_token:"fixture",expires_in:3600,scope:GSC_SCOPE,token_type:"Bearer"}):new Response(null,{status})});
+ for(const [code,reason] of [[403,"property-forbidden"],[404,"property-not-found"]]){
+  status=code;const flow=oauth.begin(String(time+600000)+".fixture");
+  await assert.rejects(oauth.complete({state:new URL(flow.url).searchParams.get("state"),proof:flow.proof,code:"fixture"}),{oauthReason:reason});
+  assert.equal(oauth.status().stored,false);
+ }
 });
