@@ -31,6 +31,7 @@ const sideItems = [
   ["/admin/partnerzy", "Partnerzy", Handshake],
   ["/admin/opinie", "Opinie Google", Star],
   ["/admin/seo", "SEO", BarChart3],
+  ["/admin/seo-center", "SEO & Marketing", BarChart3],
   ["/admin/ustawienia", "Ustawienia", Settings],
 ] as const;
 

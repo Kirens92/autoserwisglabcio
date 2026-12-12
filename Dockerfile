@@ -17,6 +17,8 @@ ENV PORT=3000
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
 COPY --from=build /app/data ./data
+COPY --from=build /app/scripts/seo-preflight.mjs ./scripts/seo-preflight.mjs
+COPY --from=build /app/scripts/seo-backup.mjs ./scripts/seo-backup.mjs
 
 EXPOSE 3000
 

@@ -249,7 +249,7 @@ export default function EcuTcuPage() {
   useEffect(() => {
     document.title = content.seo.title;
     setMeta("description", content.seo.description);
-    setMeta("robots", content.seo.robots);
+    setMeta("robots", document.documentElement.dataset.seoNoindex === "1" ? "noindex, nofollow" : content.seo.robots);
 
     const canonical = document.querySelector('link[rel="canonical"]') || document.createElement("link");
     canonical.setAttribute("rel", "canonical");
@@ -422,7 +422,7 @@ export default function EcuTcuPage() {
 
           <div className="ecu-media">
             <div className="ecu-media__frame">
-              <img src={heroImage} alt="Stanowisko do diagnostyki i programowania sterowników ECU i TCU" />
+              <img src={heroImage} alt="Stanowisko do diagnostyki i programowania sterowników ECU i TCU" loading="eager" fetchPriority="high" decoding="async" />
               <div className="ecu-media__label">
                 <strong>{content.hero.mediaTitle}</strong>
                 <span>{content.hero.mediaText}</span>
@@ -586,7 +586,7 @@ export default function EcuTcuPage() {
                 <a className="ecu-realization-card" href={`/realizacje/${item.slug}`} key={item.slug}>
                   <div className="ecu-realization-card__image">
                     {item.image ? (
-                      <img src={item.image} alt={item.title} />
+                      <img src={item.image} alt={item.title} loading="lazy" decoding="async" />
                     ) : (
                       <div className="ecu-realization-card__empty"><Cpu /></div>
                     )}
