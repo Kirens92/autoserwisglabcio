@@ -15,7 +15,7 @@ await cp("data",data,{recursive:true});
 const socket=createServer();socket.listen(0,"127.0.0.1");await once(socket,"listening");
 const port=socket.address().port;await new Promise(r=>socket.close(r));
 const origin="http://127.0.0.1:"+port;
-const child=spawn(process.execPath,["server/serve.mjs"],{env:{...process.env,PORT:String(port),DATA_DIR:data,DIST_DIR:resolve("dist"),SEO_NOINDEX:"1",ADMIN_LOGIN:"browser-test",ADMIN_PASSWORD:"browser-fixture-password",SESSION_SECRET:"browser-fixture-secret-only",AI_SEO_RUN:"0",AI_SEO_GEMINI_KEY:"",AI_SEO_FREE_TIER_CONFIRMED:"0",GSC_SERVICE_ACCOUNT_JSON_B64:"",GSC_OAUTH_CLIENT_ID:"",GSC_OAUTH_CLIENT_SECRET:"",GSC_OAUTH_ENCRYPTION_KEY:"",GSC_OAUTH_REDIRECT_URI:"",INDEXNOW_ENABLED:"0",INDEXNOW_KEY:"",SEO_MONITOR_ENABLED:"0",GOOGLE_PLACES_API_KEY:""},stdio:"inherit"});
+const child=spawn(process.execPath,["server/serve.mjs"],{env:{...process.env,PORT:String(port),DATA_DIR:data,DIST_DIR:resolve("dist"),SEO_NOINDEX:"1",ADMIN_LOGIN:"browser-test",ADMIN_PASSWORD:"browser-fixture-password",SESSION_SECRET:"browser-fixture-secret-only",AI_SEO_RUN:"0",AI_SEO_GEMINI_KEY:"",AI_SEO_FREE_TIER_CONFIRMED:"0",GSC_SERVICE_ACCOUNT_JSON_B64:"",GSC_OAUTH_STAGING_TEST:"0",GSC_OAUTH_CLIENT_ID:"",GSC_OAUTH_CLIENT_SECRET:"",GSC_OAUTH_ENCRYPTION_KEY:"",GSC_OAUTH_REDIRECT_URI:"",INDEXNOW_ENABLED:"0",INDEXNOW_KEY:"",SEO_MONITOR_ENABLED:"0",GOOGLE_PLACES_API_KEY:""},stdio:"inherit"});
 let browser;
 async function waitReady(){for(let i=0;i<100;i++){try{if((await fetch(origin)).ok)return;}catch{}await new Promise(r=>setTimeout(r,100));}throw Error("Server failed to start");}
 async function context(options={}){
