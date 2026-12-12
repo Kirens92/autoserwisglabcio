@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
 
-type Authorization = {mode:"oauth"|"service-account"|"none";serviceAccount:boolean;oauth:{ready:boolean;staging:boolean;stagingTest:boolean;connected:boolean;stored:boolean;storageError:boolean;reauthorize:boolean;connectedAt:string|null}|null};
+type Authorization = {mode:"oauth"|"service-account"|"none";serviceAccount:boolean;oauth:{ready:boolean;staging:boolean;stagingTest:boolean;property:string;connected:boolean;stored:boolean;storageError:boolean;reauthorize:boolean;connectedAt:string|null}|null};
 type Metric = { key: string; clicks: number; impressions: number; ctr: number; position: number };
 type Report = { configured: boolean; property?: string; state: "ready" | "not-configured" | "staging-disabled"; startDate?: string; endDate?: string; fetchedAt?: string; totals?: Metric | null; daily?: Metric[]; queries?: Metric[]; pages?: Metric[] };
 const panel = "border border-white/10 bg-[#0b0c0b] p-5";
@@ -20,6 +20,8 @@ export default function SeoSearchConsole() {
   const [authError,setAuthError]=useState("");
   const [notice,setNotice]=useState(()=>{
     const state=new URLSearchParams(window.location.search).get("gsc");
+    const diagnostics:Record<string,string>={"flow-unavailable":"Autoryzacja OAuth jest niedostępna. Sprawdź konfigurację serwera.","flow-expired":"Sesja autoryzacji wygasła lub serwer został zrestartowany. Rozpocznij połączenie od nowa.","state-mismatch":"Niezgodny parametr state. Rozpocznij nową autoryzację w jednej karcie.","proof-missing":"Brak prawidłowego ciasteczka potwierdzającego OAuth. Użyj tej samej przeglądarki i domeny; sprawdź blokowanie cookies.","property-forbidden":"Google odrzucił dostęp do skonfigurowanej właściwości. Sprawdź konto, uprawnienia, GSC_PROPERTY i włączenie Search Console API.","property-not-found":"Google nie znalazł skonfigurowanej właściwości. Sprawdź GSC_PROPERTY.","google-unauthorized":"Google odrzucił token dostępu. Ponów autoryzację.","property-check-failed":"Google nie potwierdził właściwości. Spróbuj ponownie później."};
+    if(state&&diagnostics[state])return diagnostics[state];
     return state==="connected"?"Połączono Google Search Console.":state==="denied"?"Autoryzacja anulowana.":state==="invalid"?"Autoryzacja wygasła lub konto nie ma dostępu do właściwości.":state==="error"?"Nie udało się połączyć z Google. Sprawdź konfigurację i spróbuj ponownie.":"";
   });
   useEffect(()=>{
@@ -74,6 +76,7 @@ export default function SeoSearchConsole() {
       <p className="mt-2 text-sm text-white/60">Połączenie konta z dostępem do właściwości warsztatu. Wyłącznie odczyt danych Search Console, nie logowanie do CMS.</p>
       {auth&&<><p className="mt-3 text-sm text-[#e0ad31]">{auth.oauth?.staging&&!auth.oauth.stagingTest?"OAuth zablokowany na stagingu.":auth.oauth?.storageError?"Nie można odszyfrować magazynu. Sprawdź konfigurację klucza.":auth.oauth?.reauthorize?"Google wymaga ponownej autoryzacji. Rozłącz i połącz konto ponownie.":auth.oauth?.connected?"Konto Google połączone.":auth.oauth?.ready?"Gotowy do połączenia.":"Brak konfiguracji OAuth w Coolify."}</p>
       {auth.oauth?.stagingTest&&<p className="mt-2 text-sm text-[#e0ad31]">Kontrolowany test OAuth: tylko ręczny odczyt GSC. Noindex i pozostałe blokady pozostają aktywne.</p>}
+      {auth.oauth?.property&&<p className="mt-2 text-sm text-white/65">Właściwość GSC: {auth.oauth.property}</p>}
       <p className="mt-1 text-xs text-white/50">Metoda: {auth.mode==="oauth"?"OAuth 2.0":auth.mode==="service-account"?"Service Account":"Brak"} · Service Account: {auth.serviceAccount?"skonfigurowany":"brak"}</p>
       {auth.oauth?.connectedAt&&<p className="mt-1 text-xs text-white/50">Połączono: {new Date(auth.oauth.connectedAt).toLocaleString("pl-PL")}</p>}
       <div className="mt-4 flex flex-wrap gap-2"><button className={action} disabled={authBusy||!auth.oauth?.ready||auth.oauth.stored} onClick={()=>void changeAuth("connect")}>Połącz z Google</button><button className={action} disabled={authBusy||!auth.oauth?.ready||!auth.oauth.stored||auth.oauth.storageError} onClick={()=>void changeAuth("disconnect")}>Rozłącz konto Google</button><a className={action} href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">Zarządzaj zgodami Google</a></div></>}
