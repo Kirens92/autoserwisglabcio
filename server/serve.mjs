@@ -12,7 +12,7 @@ import { createIndexNow, fingerprint } from "./seo-indexnow.mjs";
 import { createSeoMonitor } from "./seo-monitor.mjs";
 import { createContentOptimizer } from "./seo-content-optimizer.mjs";
 import { buildPublicSeo,jsonLd } from "./seo-public-render.mjs";
-const searchConsole = createSearchConsole();
+import { createGoogleOAuth } from "./google-oauth.mjs";
 
 const PORT = Number(process.env.PORT) || 3000;
 const MW_BASE = "https://app.motowarsztat.pl";
@@ -20,6 +20,8 @@ const SITE_ORIGIN = "https://autoserwisglabcio.pl";
 const SEO_NOINDEX = process.env.SEO_NOINDEX === "1";
 const DIST = path.resolve(process.env.DIST_DIR || "dist");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || "data");
+const googleOAuth = createGoogleOAuth({dir:DATA_DIR,staging:SEO_NOINDEX});
+const searchConsole = createSearchConsole({oauth:googleOAuth});
 const SERVICES_FILE = path.join(DATA_DIR, "services.json");
 const REALIZATIONS_FILE = path.join(DATA_DIR, "realizations.json");
 const SITE_CONTENT_FILE = path.join(DATA_DIR, "site-content.json");
@@ -765,6 +767,37 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if(url.pathname==="/api/admin/seo/google/callback"){
+    const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow","referrer-policy":"no-referrer","set-cookie":"gsc_oauth_proof=; HttpOnly; Secure; SameSite=Lax; Path=/api/admin/seo/google/callback; Max-Age=0"};
+    if(req.method!=="GET"){sendJson(res,405,{message:"Niedozwolona metoda"},headers);return;}
+    if(SEO_NOINDEX){sendJson(res,403,{message:"OAuth zablokowany na stagingu."},headers);return;}
+    let result="error";
+    try{
+      const answer=await googleOAuth.complete({state:url.searchParams.get("state"),proof:getCookie(req,"gsc_oauth_proof"),code:url.searchParams.get("code"),denied:url.searchParams.has("error")});
+      result=answer.state;
+    }catch(error){result=error.status===403?"invalid":"error";}
+    res.writeHead(303,{...headers,location:"/admin/seo-center?gsc="+result});res.end();return;
+  }
+
+  if(["/api/admin/seo/google/status","/api/admin/seo/google/connect","/api/admin/seo/google/disconnect"].includes(url.pathname)){
+    const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow","referrer-policy":"no-referrer"};
+    if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
+    const action=url.pathname.split("/").pop();
+    if(req.method!==(action==="status"?"GET":"POST")){sendJson(res,405,{message:"Niedozwolona metoda"},headers);return;}
+    if(action==="status"){sendJson(res,200,searchConsole.authorization(),headers);return;}
+    if(SEO_NOINDEX){sendJson(res,403,{message:"OAuth zablokowany na stagingu."},headers);return;}
+    if(!trustedSeoWrite(req)||!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,403,{message:"Niedozwolone źródło żądania."},headers);return;}
+    try{
+      if(action==="connect"){
+        const flow=googleOAuth.begin(getCookie(req,"admin_session"));
+        sendJson(res,200,{url:flow.url},{...headers,"set-cookie":"gsc_oauth_proof="+flow.proof+"; HttpOnly; Secure; SameSite=Lax; Path=/api/admin/seo/google/callback; Max-Age=600"});return;
+      }
+      const result=await googleOAuth.disconnect();
+      sendJson(res,200,{...result,authorization:searchConsole.authorization()},headers);
+    }catch(error){const status=[400,403,409].includes(error.status)?error.status:500;sendJson(res,status,{message:status===500?"Nie udało się wykonać operacji OAuth.":error.message},headers);}
+    return;
+  }
+
   if (url.pathname === "/api/admin/seo/search-console") {
     const headers = { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" };
     if (!isAdmin(req)) { sendJson(res, 401, { message: "Brak dostępu" }, headers); return; }
@@ -926,6 +959,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === "/api/admin/logout" && req.method === "POST") {
+    if(isAdmin(req))googleOAuth.cancel(getCookie(req,"admin_session"));
     sendJson(res, 200, { authenticated: false }, { "set-cookie": "admin_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure" });
     return;
   }
