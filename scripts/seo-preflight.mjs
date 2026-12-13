@@ -4,6 +4,7 @@ import {pathToFileURL} from "node:url";
 export function checkConfig(env=process.env,mode="staging"){
  const results=[];
  const add=(name,ok,detail)=>results.push({name,ok,detail});
+ if(!["staging","production"].includes(mode))throw Error("Invalid environment mode");
  const staging=mode==="staging";
  add("SEO_NOINDEX",staging?env.SEO_NOINDEX==="1":env.SEO_NOINDEX!=="1",staging?"Staging musi blokować indeksowanie.":"Produkcja nie powinna blokować całej witryny.");
  add("ADMIN_LOGIN",Boolean(env.ADMIN_LOGIN),"Wymagany login administratora.");
@@ -12,7 +13,9 @@ export function checkConfig(env=process.env,mode="staging"){
  const dir=path.resolve(env.DATA_DIR||"data");
  let writable=false;try{fs.accessSync(dir,fs.constants.R_OK|fs.constants.W_OK);writable=fs.statSync(dir).isDirectory();}catch{}
  add("DATA_DIR",writable,"Katalog musi istnieć i być zapisywalny; trwały wolumen sprawdź ręcznie.");
+ add("SEO_FLAGS",["SEO_NOINDEX","AI_SEO_RUN","AI_SEO_STAGING_TEST","AI_SEO_FREE_TIER_CONFIRMED","GSC_OAUTH_STAGING_TEST","INDEXNOW_ENABLED","SEO_MONITOR_ENABLED"].every(k=>env[k]===undefined||env[k]===""||["0","1"].includes(env[k])),"Flagi muszą mieć wartość 0 lub 1.");
  if(staging){
+  add("SEO_MONITOR_ENABLED",env.SEO_MONITOR_ENABLED!=="1","Harmonogram monitoringu wyłączony na stagingu.");
   const aiTest=env.AI_SEO_STAGING_TEST==="1";
   add("AI_SEO_RUN",aiTest?(env.AI_SEO_RUN==="0"&&env.AI_SEO_FREE_TIER_CONFIRMED==="1"&&Boolean(env.AI_SEO_GEMINI_KEY)&&env.GSC_OAUTH_STAGING_TEST==="1"&&env.INDEXNOW_ENABLED!=="1"&&env.SEO_MONITOR_ENABLED!=="1"):env.AI_SEO_RUN!=="1"&&!env.AI_SEO_GEMINI_KEY,"Kontrolowany test: odrębny klucz Free Tier, tylko ręcznie, bez harmonogramu.");
   add("INDEXNOW_ENABLED",env.INDEXNOW_ENABLED!=="1"&&!env.INDEXNOW_KEY,"Bez klucza i wysyłki IndexNow.");
@@ -22,6 +25,9 @@ export function checkConfig(env=process.env,mode="staging"){
   const oauthEmpty=!env.GSC_OAUTH_CLIENT_ID&&!env.GSC_OAUTH_CLIENT_SECRET&&!env.GSC_OAUTH_ENCRYPTION_KEY&&!env.GSC_OAUTH_REDIRECT_URI;
   add("GSC_OAUTH",oauthTest?(String(env.GSC_OAUTH_CLIENT_ID||"").endsWith(".apps.googleusercontent.com")&&Boolean(env.GSC_OAUTH_CLIENT_SECRET)&&/^[0-9a-f]{64}$/i.test(env.GSC_OAUTH_ENCRYPTION_KEY||"")&&env.GSC_OAUTH_REDIRECT_URI==="https://testowy.zarembatech.pl/api/admin/seo/google/callback"&&!env.GSC_SERVICE_ACCOUNT_JSON_B64&&["sc-domain:autoserwisglabcio.pl","https://autoserwisglabcio.pl/"].includes(env.GSC_PROPERTY||"sc-domain:autoserwisglabcio.pl")):oauthEmpty,"Domyślnie OAuth wyłączony; kontrolowany test wymaga odrębnego klienta i klucza staging.");
  }else{
+  const required=[["site-content.json",v=>v&&typeof v==="object"&&!Array.isArray(v)&&typeof v.seo?.title==="string"&&v.seo.title.trim()&&typeof v.seo?.description==="string"&&v.seo.description.trim()&&v.seo.robots==="index, follow"],["services.json",Array.isArray],["realizations.json",Array.isArray]];
+  const cmsOk=required.every(([name,validate])=>{try{return Boolean(validate(JSON.parse(fs.readFileSync(path.join(dir,name),"utf8"))));}catch{return false;}});
+  add("CMS_DATA",cmsOk,"Sprawdź istniejące pliki CMS i indeksowanie strony głównej; nie nadpisuj danych domyślnymi.");
   add("AI_SEO_STAGING_TEST",env.AI_SEO_STAGING_TEST!=="1","Flaga testowa musi być wyłączona na produkcji.");
   add("AI_SEO_RUN",env.AI_SEO_RUN!=="1"||(env.AI_SEO_FREE_TIER_CONFIRMED==="1"&&Boolean(env.AI_SEO_GEMINI_KEY)),"Wymagana ręczna weryfikacja Free Tier; brak płatnego fallbacku.");
   add("INDEXNOW_ENABLED",env.INDEXNOW_ENABLED!=="1"||/^[A-Za-z0-9-]{8,128}$/.test(env.INDEXNOW_KEY||""),"Wymagany poprawny klucz, jeśli integracja włączona.");
