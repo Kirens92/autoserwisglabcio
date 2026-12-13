@@ -15,6 +15,7 @@ import { saveKnowledge,publicKnowledge } from "../server/seo-knowledge.mjs";
 import { createIndexNow,fingerprint } from "../server/seo-indexnow.mjs";
 import { createSeoMonitor } from "../server/seo-monitor.mjs";
 import { analyzeContent,createContentOptimizer } from "../server/seo-content-optimizer.mjs";
+import { pageOpportunities,applyPageMetadata,readServiceMeta,saveServiceMeta,patchCmsMeta } from "../server/seo-page-opportunities.mjs";
 import { backup,verifyBackup,restore } from "./seo-backup.mjs";
 import { checkConfig } from "./seo-preflight.mjs";
 import { readFile,symlink } from "node:fs/promises";
@@ -698,4 +699,44 @@ test("Editorial plan is private, requires no Gemini and does not consume daily g
  const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
  const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
  const r=await get(endpoint,{method:"POST",headers,body:'{"action":"plan"}'});assert.equal(r.status,200);const result=await r.json();assert.equal(result.plan.gscState,"not-configured");assert.equal(result.attempts.length,0);
+});
+
+test("Page opportunities use observed query-page pairs and ignore unknown or draft URLs",()=>{
+ const origin="https://autoserwisglabcio.pl",pages=[{path:"/",title:"Warsztat",description:"Opis"},{path:"/uslugi",title:"Usługi",description:"Opis"},{path:"/regulamin",title:"Regulamin",description:"Opis"}];
+ const row=(key,page,impressions,position=4,ctr=.01)=>({key,page,impressions,position,ctr,clicks:1});
+ const paired={state:"ready",rows:[row("mechanik ostrów wielkopolski",origin+"/",110),row("wymiana oleju",origin+"/uslugi",24),row("auto serwis gl@bcio",origin+"/",500),row("test",origin+"/uslugi/szkic",200),row("test","https://other.invalid/",200)]};
+ const result=pageOpportunities({pages,paired,gsc:{state:"ready",pages:[{key:origin+"/",impressions:300,clicks:6,ctr:.02,position:4}]},origin});
+ assert.equal(result.length,2);assert.equal(result[0].path,"/");assert.equal(result[0].queries.length,1);assert.equal(result[0].queries[0].impressions,110);assert.equal(result[0].metrics.impressions,300);
+ assert.equal(result[1].queries[0].query,"wymiana oleju");assert.equal(pageOpportunities({pages,paired:{state:"unavailable",rows:paired.rows}})[0].queries.length,0);
+});
+test("Metadata saves preserve other CMS fields and reject stale edits",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"page-meta-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=join(dir,"site-content.json"),old={title:"Stary tytuł strony",description:"Stary opis strony przeznaczony wyłącznie do testów zapisu."},value={title:"Nowy tytuł strony",description:"Nowy opis strony przeznaczony wyłącznie do testów zapisu."};
+ await writeFile(file,JSON.stringify({seo:{...old,robots:"noindex, follow"},hero:{title:"Bez zmian"}}));
+ let readCms=JSON.stringify({seo:old});
+ const args={route:"/",expected:old,value,confirmed:true,current:()=>JSON.parse(readCms).seo,save:(route,next)=>{patchCmsMeta(file,next);readCms=JSON.stringify({seo:next});}};
+ assert.throws(()=>applyPageMetadata({...args,confirmed:false}),{status:400});assert.equal(applyPageMetadata(args).state,"saved");assert.throws(()=>applyPageMetadata(args),{status:409});
+ const data=JSON.parse(await readFile(file,"utf8"));assert.equal(data.seo.robots,"noindex, follow");assert.equal(data.hero.title,"Bez zmian");assert.equal(data.seo.title,value.title);
+ saveServiceMeta(dir,value);assert.deepEqual(readServiceMeta(dir),value);
+ await writeFile(join(dir,"seo-services-meta.json"),"invalid");assert.throws(()=>saveServiceMeta(dir,value));
+});
+test("Page metadata API requires admin, confirms writes and preserves staging robots",async t=>{
+ const get=await fixture(t,{noindex:true,publicContent:true});const route="/api/admin/seo/page-metadata";
+ assert.equal((await get(route,{method:"POST"})).status,401);
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+ const post=input=>get(route,{method:"POST",headers,body:JSON.stringify(input)});
+ const report=await(await post({action:"list"})).json();assert.equal(report.gscState,"staging-disabled");
+ assert.deepEqual(report.pages.map(x=>x.path).sort(),["/","/ecu-tcu","/uslugi"].sort());
+ const home=report.pages.find(x=>x.path==="/"),service=report.pages.find(x=>x.path==="/uslugi"),value={title:"Mechanik – test zapisu metadanych",description:"Przykładowy opis testowy metadanych strony warsztatu samochodowego."};
+ const input={action:"apply",path:"/",expected:home.current,value,confirmed:true};
+ assert.equal((await post({...input,confirmed:false})).status,400);
+ assert.equal((await get(route,{method:"POST",headers:{...headers,origin:"https://other.invalid"},body:JSON.stringify(input)})).status,403);
+ assert.equal((await post(input)).status,200);assert.equal((await post(input)).status,409);
+ const res=await get("/");assert.match(res.headers.get("x-robots-tag"),/noindex/);assert.ok((await res.text()).includes("<title>"+value.title+"</title>"));
+ const content=await(await get("/api/site-content")).json();assert.equal(content.hero.titleLine1,"Twój samochód.");assert.equal(content.seo.robots,"index, follow");
+ assert.equal((await post({...input,path:"/uslugi",expected:service.current})).status,200);
+ const serviceMeta=await(await get("/api/seo/services-meta")).json();assert.equal(serviceMeta.title,value.title);assert.equal(serviceMeta.robots,"noindex, nofollow");
+ assert.ok((await(await get("/uslugi")).text()).includes("<title>"+value.title+"</title>"));
+ assert.equal((await post({...input,path:"/uslugi/serwis-peugeot"})).status,404);
 });
