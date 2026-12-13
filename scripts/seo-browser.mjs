@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
-import {mkdtemp,cp,rm,mkdir} from "node:fs/promises";
+import {mkdtemp,cp,rm,mkdir,readFile,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {createServer} from "node:net";
@@ -12,6 +12,10 @@ const data=join(work,"data");
 const screenshots=resolve(process.env.SEO_SCREENSHOTS||"test-results/seo-browser");
 await mkdir(screenshots,{recursive:true});
 await cp("data",data,{recursive:true});
+await writeFile(join(data,"seo-ai-automation.json"),JSON.stringify({version:1,enabled:true,attempts:[],extraTopics:[],drafts:[
+ {id:"reviewed-fixture",topicId:"fixture-1",title:"Sprawdzony poradnik testowy",status:"reviewed",createdAt:"2026-12-13T04:00:00Z",facebook:"Sprawdzony post Facebook",googlePost:"Sprawdzony post Google",description:"Opis testowy",body:"Treść testowa",metaTitle:"Tytuł testowy",faq:[],links:[],verify:[]},
+ {id:"private-fixture",topicId:"fixture-2",title:"Niezweryfikowany szkic testowy",status:"draft",createdAt:"2026-12-13T04:00:00Z",facebook:"Prywatny post",googlePost:"Prywatny post",description:"Opis testowy",body:"Treść testowa",metaTitle:"Tytuł testowy",faq:[],links:[],verify:[]}
+]}));
 const socket=createServer();socket.listen(0,"127.0.0.1");await once(socket,"listening");
 const port=socket.address().port;await new Promise(r=>socket.close(r));
 const origin="http://127.0.0.1:"+port;
@@ -64,10 +68,33 @@ try{
  await page.goto(origin+"/admin/seo-center");
  await page.getByRole("heading",{name:"Centrum widoczności"}).waitFor();
  assert.equal(await page.locator("header").filter({hasText:"SEO & Marketing Center"}).evaluate(el=>getComputedStyle(el).position),"relative","SEO header must not overlay scrolling reports");
- for(const [tab,heading] of [["Local SEO i AI","Local SEO & AI Visibility"],["Local Business","Local Business Center"],["Search Console","Google Search Console"],["Podstrony SEO","Podstrony usługowe SEO"],["AI Automation","AI Automation Center"],["Baza wiedzy","Gl@bcio Knowledge Center"],["Indeksacja i Health","Indeksacja i SEO Health Monitor"],["Content Optimizer","Content Optimizer & Automation Overview"],["Integracje i narzędzia","Narzędzia bez płatnych abonamentów"]]){
+ for(const [tab,heading] of [["Local SEO i AI","Local SEO & AI Visibility"],["Local Business","Local Business Center"],["Marketing Studio","Marketing Studio"],["Search Console","Google Search Console"],["Podstrony SEO","Podstrony usługowe SEO"],["AI Automation","AI Automation Center"],["Baza wiedzy","Gl@bcio Knowledge Center"],["Indeksacja i Health","Indeksacja i SEO Health Monitor"],["Content Optimizer","Content Optimizer & Automation Overview"],["Integracje i narzędzia","Narzędzia bez płatnych abonamentów"]]){
   await page.getByRole("button",{name:tab,exact:true}).click();
   await page.getByRole("heading",{name:heading,exact:true}).waitFor();
  }
+ await page.getByRole("button",{name:"Marketing Studio",exact:true}).click();
+ await page.getByRole("heading",{name:"Marketing Studio",exact:true}).waitFor();
+ const png=page.getByRole("button",{name:"Pobierz PNG"});
+ await page.waitForFunction(()=>![...document.querySelectorAll("button")].find(b=>b.textContent==="Pobierz PNG")?.disabled);
+ const [download]=await Promise.all([page.waitForEvent("download"),png.click()]);
+ const bytes=await readFile(await download.path());assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a");assert.equal(bytes.readUInt32BE(16),1080);assert.equal(bytes.readUInt32BE(20),1080);
+ await page.getByLabel("Format grafiki",{exact:true}).selectOption("landscape");
+ await page.waitForFunction(()=>document.querySelector('canvas[aria-label="Podgląd grafiki marketingowej"]')?.width===1200);
+ const [wide]=await Promise.all([page.waitForEvent("download"),png.click()]);
+ const wideBytes=await readFile(await wide.path());assert.equal(wideBytes.readUInt32BE(16),1200);assert.equal(wideBytes.readUInt32BE(20),628);
+ await page.getByLabel("Sprawdzony szkic",{exact:true}).selectOption("reviewed-fixture");
+ assert.equal(await page.locator('option[value="private-fixture"]').count(),0);
+ await page.getByRole("button",{name:"Importuj post",exact:true}).click();assert.equal(await page.getByLabel("Treść do publikacji",{exact:true}).inputValue(),"Sprawdzony post Facebook");
+ await page.getByLabel("Szablon",{exact:true}).selectOption("review");
+ await page.waitForFunction(()=>[...document.querySelectorAll("button")].find(b=>b.textContent==="Pobierz PNG")?.disabled===true);
+ const linkResult=await page.evaluate(async()=>{const r=await fetch("/api/admin/seo/local-business",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"review-link",url:"https://g.page/fixture/review"})});return r.status;});assert.equal(linkResult,200);
+ await page.getByRole("button",{name:"Odśwież szkice i link",exact:true}).click();
+ await page.getByLabel("Format grafiki",{exact:true}).selectOption("portrait");
+ await page.waitForFunction(()=>{const c=document.querySelector('canvas[aria-label="Podgląd grafiki marketingowej"]');return c?.height===1350&&[...document.querySelectorAll("button")].find(b=>b.textContent==="Pobierz PNG")?.disabled===false;});
+ const [qr]=await Promise.all([page.waitForEvent("download"),png.click()]);
+ const qrBytes=await readFile(await qr.path());assert.equal(qrBytes.readUInt32BE(16),1080);assert.equal(qrBytes.readUInt32BE(20),1350);
+ await page.screenshot({path:join(screenshots,"admin-marketing-studio.png"),animations:"disabled"});
+ await page.setViewportSize({width:390,height:844});await checkOverflow(page);await page.setViewportSize({width:1440,height:900});
  await page.getByRole("button",{name:"Search Console",exact:true}).click();
  await page.getByText("OAuth zablokowany na stagingu.",{exact:true}).waitFor();
  assert.equal(await page.getByRole("button",{name:"Połącz z Google",exact:true}).isDisabled(),true);
