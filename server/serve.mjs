@@ -893,6 +893,7 @@ const server = http.createServer(async (req, res) => {
       if(input?.action==="enabled"){sendJson(res,200,aiAutomation.setEnabled(input.enabled),headers);return;}
       if(input?.action==="topic"){sendJson(res,200,aiAutomation.addTopic(input.title,input.keywords),headers);return;}
       if(input?.action==="review"){sendJson(res,200,aiAutomation.review(input.id,input.decision,input.edited),headers);return;}
+      if(input?.action==="plan"){if(SEO_NOINDEX&&googleOAuth.status().stagingTest&&req.headers.host!=="testowy.zarembatech.pl"){sendJson(res,403,{message:"Niedozwolona domena testowa."},headers);return;}sendJson(res,200,{...aiAutomation.status(),plan:await aiAutomation.plan()},headers);return;}
       if(input?.action==="run"){if(SEO_NOINDEX&&req.headers.host!=="testowy.zarembatech.pl"&&aiAutomation.status().stagingTest){sendJson(res,403,{message:"Niedozwolona domena testowa."},headers);return;}const result=await aiAutomation.run();sendJson(res,200,{...aiAutomation.status(),result},headers);return;}
       sendJson(res,400,{message:"Nieznana operacja"},headers);
     }catch(error){const status=[400,404,409].includes(error.status)?error.status:500;sendJson(res,status,{message:status===500?"Błąd modułu AI SEO.":error.message},headers);}
