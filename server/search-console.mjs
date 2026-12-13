@@ -56,20 +56,22 @@ export function createSearchConsole({ env = process.env, request = globalThis.fe
       return { key: typeof row.keys?.[0] === "string" ? row.keys[0] : "", ...(dimensions.length===2?{page:typeof row.keys?.[1]==="string"?row.keys[1]:""}:{}), clicks: metric("clicks"), impressions: metric("impressions"), ctr: metric("ctr"), position: metric("position") };
     });
   }
-  async function report(days) {
-    if (!periods.includes(days)) throw new RangeError("Invalid period");
+  async function report(days, previous = false) {
+    if (!periods.includes(days)||typeof previous!=="boolean") throw new RangeError("Invalid period");
+    const cacheKey=previous?"previous:"+days:days;
     const epoch=synchronize();
     if (!status().configured) return { ...status(), state: "not-configured" };
-    const existing = cache.get(days);
+    const existing = cache.get(cacheKey);
     if (existing && existing.until > now()) return existing.value;
-    if (pending.has(days)) return pending.get(days);
+    if (pending.has(cacheKey)) return pending.get(cacheKey);
     const task = (async () => {
       const current = new Date(now());
       const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(current);
       const part = key => Number(parts.find(p => p.type === key).value);
       const midnight = Date.UTC(part("year"), part("month") - 1, part("day"));
       const day = offset => new Date(midnight - offset * 86400000).toISOString().slice(0, 10);
-      const endDate = day(3), startDate = day(days + 2);
+      const offset=previous?days:0;
+      const endDate = day(3+offset), startDate = day(days+2+offset);
       const access = await getToken();
       const [totals, daily, queries, pages] = await Promise.all([
         query(access, startDate, endDate, [], 1),
@@ -79,11 +81,11 @@ export function createSearchConsole({ env = process.env, request = globalThis.fe
       ]);
       const value = { ...status(), state: "ready", startDate, endDate, fetchedAt: new Date(now()).toISOString(), totals: totals[0] || null, daily, queries, pages };
       if(synchronize()!==epoch)throw Error("Authorization changed");
-      cache.set(days, { value, until: now() + 15 * 60000 });
+      cache.set(cacheKey, { value, until: now() + 15 * 60000 });
       return value;
     })();
-    pending.set(days, task);
-    try { return await task; } finally { if(pending.get(days)===task)pending.delete(days); }
+    pending.set(cacheKey, task);
+    try { return await task; } finally { if(pending.get(cacheKey)===task)pending.delete(cacheKey); }
   }
   let pairedCache=null, pairedPending=null;
   async function queryPages(){
