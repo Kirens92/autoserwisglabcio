@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, Database, HardDrive, KeyRound, Server, ShieldCheck } from "lucide-react";
-import logo from "@/assets/nowelogobg.png";
+import { Database, HardDrive, KeyRound, Server, ShieldCheck } from "lucide-react";
+import AdminPanelShell from "@/components/AdminPanelShell";
 
 export default function AdminSettings() {
   const [auth, setAuth] = useState<boolean | null>(null);
@@ -17,13 +17,7 @@ export default function AdminSettings() {
   if (!auth) return <main className="grid min-h-screen place-items-center bg-[#070807] p-6 text-white"><div className="border border-[#dca92c]/20 bg-[#0b0c0b] p-8 text-center"><ShieldCheck className="mx-auto h-9 w-9 text-[#e0ad31]" /><h1 className="mt-5 text-2xl font-bold">Wymagane logowanie</h1><p className="mt-3 text-sm text-white/40">Ustawienia systemu są dostępne wyłącznie dla administratora.</p><Link to="/admin" className="mt-5 inline-flex bg-[#e0ad31] px-5 py-3 text-sm font-bold text-black">Przejdź do logowania</Link></div></main>;
 
   return (
-    <main className="min-h-screen bg-[#070807] text-white">
-      <header className="border-b border-white/10 bg-[#090a09]">
-        <div className="mx-auto flex min-h-[72px] max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-4"><img src={logo} alt="Auto Serwis Gl@bcio" className="h-12 w-auto" /><div><div className="text-sm font-bold">Ustawienia systemu</div><div className="text-[10px] uppercase tracking-[0.16em] text-white/25">Gl@bcio CMS</div></div></div>
-          <Link to="/admin" className="inline-flex items-center gap-2 border border-white/10 px-4 py-2.5 text-xs text-white/50 hover:text-[#e0ad31]"><ArrowLeft className="h-4 w-4" />Dashboard</Link>
-        </div>
-      </header>
+    <AdminPanelShell activePath="/admin/ustawienia" title="Ustawienia systemu" eyebrow="Konfiguracja i bezpieczeństwo" previewHref="/">
       <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
         <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e0ad31]">Konfiguracja produkcyjna</div>
         <h1 className="mt-3 font-serif text-4xl font-semibold sm:text-5xl">Ustawienia i bezpieczeństwo</h1>
@@ -38,6 +32,6 @@ export default function AdminSettings() {
         </div>
         <div className="mt-6 border border-[#dca92c]/20 bg-[#dca92c]/[0.04] p-6"><div className="flex items-start gap-4"><Database className="mt-1 h-6 w-6 shrink-0 text-[#e0ad31]" /><div><h2 className="font-bold">Zalecany persistent volume</h2><code className="mt-3 block border border-white/10 bg-black/30 px-4 py-3 text-sm text-white/65">DATA_DIR=/app/data · volume: /app/data</code><p className="mt-3 text-xs leading-6 text-white/35">Dzięki temu treści i zdjęcia dodawane z panelu nie znikają po redeployu aplikacji.</p></div></div></div>
       </div>
-    </main>
+    </AdminPanelShell>
   );
 }
