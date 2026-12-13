@@ -57,7 +57,7 @@ const App = () => (
           <Route path="/admin/realizacje" element={<AdminRealizations />} />
           <Route path="/admin/partnerzy" element={<AdminPartners />} />
           <Route path="/admin/opinie" element={<AdminGoogleReviews />} />
-          <Route path="/admin/seo" element={<AdminSiteContent />} />
+          <Route path="/admin/seo" element={<Navigate to="/admin/seo-center" replace />} />
           <Route path="/admin/seo-center" element={<AdminSeoCenter />} />
           <Route path="/admin/ustawienia" element={<AdminSettings />} />
 
