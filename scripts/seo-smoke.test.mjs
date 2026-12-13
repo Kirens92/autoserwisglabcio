@@ -10,6 +10,7 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import { createSearchConsole } from "../server/search-console.mjs";
 import { createGoogleOAuth,GSC_SCOPE,GSC_CALLBACK,GSC_STAGING_CALLBACK } from "../server/google-oauth.mjs";
 import { createAiAutomation } from "../server/seo-ai-automation.mjs";
+import { rankTopics,qualityChecks,contentCalendar } from "../server/seo-editorial-priority.mjs";
 import { saveKnowledge,publicKnowledge } from "../server/seo-knowledge.mjs";
 import { createIndexNow,fingerprint } from "../server/seo-indexnow.mjs";
 import { createSeoMonitor } from "../server/seo-monitor.mjs";
@@ -667,4 +668,34 @@ test("Manual staging Gemini requires explicit Free Tier opt-in and GSC match, ne
  assert.equal(createAiAutomation({...opts,staging:false,env:{...env,AI_SEO_RUN:"1"}}).status().ready,false);
  assert.equal(checkConfig({...env,DATA_DIR:dir},"staging").find(x=>x.name==="AI_SEO_RUN").ok,true);
  assert.equal(checkConfig({...env,DATA_DIR:dir},"production").find(x=>x.name==="AI_SEO_STAGING_TEST").ok,false);
+});
+
+test("Editorial ranking prioritizes local low-CTR relevant queries over generic and branded terms",()=>{
+ const topics=[["generic","Ogólny poradnik",["serwis"]],["oil","Wymiana oleju",["wymiana oleju"]],["other","Rozrząd",["rozrząd"]],["akumulator","Akumulator",["akumulator"]]];
+ const rows=[{key:"auto serwis gl@bcio",impressions:9000,position:1,ctr:.2},{key:"mechanik ostrów wielkopolski",impressions:1000,position:4,ctr:.01},{key:"wymiana oleju ostrów wielkopolski",impressions:40,position:4,ctr:.01},{key:"rozrząd",impressions:55,position:25,ctr:0},{key:"akumulator",impressions:10,position:20,ctr:.05}];
+ const ranked=rankTopics(topics,rows,"2026-12-13");
+ assert.equal(ranked[0].id,"oil");assert.equal(ranked[0].impressions,40);assert.equal(ranked[0].localImpressions,40);assert.equal(ranked[0].nearTop,40);assert.equal(ranked[0].ctrOpportunity,40);
+ assert.equal(ranked.find(r=>r.id==="generic").impressions,0);
+ assert.equal(ranked.find(r=>r.id==="akumulator").seasonal,true);
+ assert.equal(rankTopics(topics,rows,"2026-07-01").find(r=>r.id==="akumulator").seasonal,false);
+ assert.equal(contentCalendar(ranked,"2026-12-31",true)[0].date,"2027-01-01");
+ assert.equal(contentCalendar(Array.from({length:35},()=>ranked[0]),"2026-12-13").length,30);
+});
+test("Editorial quality is a bounded structural score, not a publication gate",()=>{
+ const q=qualityChecks({title:"Jak przygotować samochód do podróży?",metaTitle:"Przygotowanie samochodu do podróży",description:"Praktyczny poradnik dla kierowców dotyczący przygotowania samochodu do podróży.",body:"## Pierwszy nagłówek\n"+"słowo ".repeat(220)+"\n## Drugi nagłówek\n"+"słowo ".repeat(220),faq:[{},{}],links:["/uslugi"],verify:["Sprawdź dane"]});
+ assert.equal(q.score,100);
+ assert.equal(q.headings,2);
+ assert.ok(qualityChecks({body:"Krótka treść"}).score<100);
+});
+test("Editorial plan is private, requires no Gemini and does not consume daily generation",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"editorial-plan-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const now=()=>Date.parse("2026-12-13T04:00:00Z");
+ let calls=0;
+ const agent=createAiAutomation({dir,now,staging:true,context:async()=>({gscState:"ready",queries:[{key:"wymiana oleju ostrów wielkopolski",impressions:40,ctr:.01,position:4},{key:"mechanik ostrów wielkopolski",impressions:110,ctr:.009,position:4}]}),request:async()=>{calls++;throw Error("No Gemini");}});
+ const plan=await agent.plan();assert.equal(plan.calendar[0].id,"olej-kontrola");assert.equal(plan.serviceOpportunities[0].impressions,110);assert.equal(plan.calendar.length,1);assert.equal(calls,0);assert.equal(agent.status().attempts.length,0);
+ const get=await fixture(t);const endpoint="/api/admin/seo/ai-automation";
+ assert.equal((await get(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:'{"action":"plan"}'})).status,401);
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+ const r=await get(endpoint,{method:"POST",headers,body:'{"action":"plan"}'});assert.equal(r.status,200);const result=await r.json();assert.equal(result.plan.gscState,"not-configured");assert.equal(result.attempts.length,0);
 });
