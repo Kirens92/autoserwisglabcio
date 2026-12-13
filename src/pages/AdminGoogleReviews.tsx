@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, ExternalLink, MessageSquareQuote, Star } from "lucide-react";
-import logo from "@/assets/nowelogobg.png";
+import { ExternalLink, MessageSquareQuote, Star } from "lucide-react";
+import AdminPanelShell from "@/components/AdminPanelShell";
 
 type Review = {
   id: string;
@@ -48,13 +48,7 @@ export default function AdminGoogleReviews() {
   const reviews = data?.reviews?.filter((item) => item.text).slice(0, 5) ?? [];
 
   return (
-    <main className="min-h-screen bg-[#070807] text-white">
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090a09]/96 backdrop-blur-xl">
-        <div className="mx-auto flex min-h-[72px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-4"><img src={logo} alt="Auto Serwis Gl@bcio" className="h-12 w-auto" /><div><div className="text-sm font-bold">Opinie Google</div><div className="text-[10px] uppercase tracking-[0.16em] text-white/25">Gl@bcio CMS</div></div></div>
-          <Link to="/admin" className="inline-flex items-center gap-2 border border-white/10 px-4 py-2.5 text-xs text-white/50 hover:text-[#e0ad31]"><ArrowLeft className="h-4 w-4" />Dashboard</Link>
-        </div>
-      </header>
+    <AdminPanelShell activePath="/admin/opinie" title="Opinie Google" eyebrow="Integracja z profilem Google" previewHref="/">
 
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
         <div className="grid gap-4 md:grid-cols-3">
@@ -67,6 +61,6 @@ export default function AdminGoogleReviews() {
 
         <div className="mt-6 grid gap-4 lg:grid-cols-2">{reviews.length ? reviews.map((review) => <article key={review.id} className="border border-white/10 bg-[#0b0c0b] p-6"><div className="flex items-start justify-between gap-4"><div><div className="font-bold">{review.author.name}</div><div className="mt-1 text-xs text-white/30">{review.relativeTime || "Opinia Google"}</div></div><MessageSquareQuote className="h-5 w-5 text-[#e0ad31]" /></div><div className="mt-4 flex gap-1">{Array.from({ length: 5 }).map((_, index) => <Star key={index} className={`h-4 w-4 ${index < Math.round(review.rating) ? "fill-[#e0ad31] text-[#e0ad31]" : "text-white/15"}`} />)}</div><p className="mt-4 text-sm leading-7 text-white/50">{review.text}</p>{review.googleMapsUri && <a href={review.googleMapsUri} target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 text-xs font-bold text-[#e0ad31]">Zobacz w Google <ExternalLink className="h-3.5 w-3.5" /></a>}</article>) : <div className="lg:col-span-2 border border-dashed border-white/10 p-10 text-center text-sm text-white/35">Brak danych opinii do wyświetlenia. Sprawdź konfigurację `GOOGLE_PLACES_API_KEY` w Coolify.</div>}</div>
       </div>
-    </main>
+    </AdminPanelShell>
   );
 }
