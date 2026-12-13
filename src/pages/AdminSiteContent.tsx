@@ -24,14 +24,14 @@ import { defaultSiteContent, normalizeSiteContent, type SiteContent } from "@/li
 type Tab = "seo" | "firma" | "hero" | "specjalizacja" | "oferta" | "onas" | "proces" | "opinie" | "wysylka" | "kontakt" | "stopka";
 
 const tabs: Array<{ id: Tab; label: string; icon: typeof Search }> = [
-  { id: "seo", label: "SEO", icon: Search },
+  { id: "seo", label: "Metadane strony głównej", icon: Search },
   { id: "firma", label: "Firma i kontakt", icon: Globe2 },
-  { id: "hero", label: "Hero", icon: Home },
+  { id: "hero", label: "Nagłówek i baner", icon: Home },
   { id: "specjalizacja", label: "Specjalizacja", icon: Users },
-  { id: "oferta", label: "Usługi i realizacje", icon: Wrench },
+  { id: "oferta", label: "Sekcje oferty i portfolio", icon: Wrench },
   { id: "onas", label: "Dlaczego Gl@bcio", icon: BarChart3 },
   { id: "proces", label: "Proces obsługi", icon: ListPlus },
-  { id: "opinie", label: "Opinie", icon: MessageSquareQuote },
+  { id: "opinie", label: "Sekcja opinii na stronie", icon: MessageSquareQuote },
   { id: "wysylka", label: "Wysyłka", icon: MapPinned },
   { id: "kontakt", label: "Kontakt / formularz", icon: Sparkles },
   { id: "stopka", label: "Stopka", icon: FileText },
@@ -117,7 +117,7 @@ function ImageEditor({ label, value, alt, onChange, onAltChange, onMessage, fall
 export default function AdminSiteContent() {
   const [auth, setAuth] = useState<boolean | null>(null);
   const [content, setContent] = useState<SiteContent>(defaultSiteContent);
-  const [active, setActive] = useState<Tab>("seo");
+  const [active, setActive] = useState<Tab>(() => { const section = new URLSearchParams(window.location.search).get("section"); return tabs.find(tab => tab.id === section)?.id ?? "hero"; });
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
