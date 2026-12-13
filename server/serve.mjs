@@ -11,6 +11,7 @@ import { readKnowledge, publicKnowledge, saveKnowledge, knowledgeHtml, categorie
 import { createIndexNow, fingerprint } from "./seo-indexnow.mjs";
 import { createSeoMonitor } from "./seo-monitor.mjs";
 import { createContentOptimizer } from "./seo-content-optimizer.mjs";
+import { editableRoute,readServiceMeta,saveServiceMeta,patchCmsMeta,applyPageMetadata,serviceDefaults,pageOpportunities } from "./seo-page-opportunities.mjs";
 import { buildPublicSeo,jsonLd } from "./seo-public-render.mjs";
 import { createGoogleOAuth } from "./google-oauth.mjs";
 
@@ -150,8 +151,7 @@ function seoForPath(urlPath) {
     return {
       canonical,
       robots: "index, follow",
-      title: "Usługi samochodowe Ostrów Wielkopolski | Auto Serwis Gl@bcio",
-      description: "Mechanika, elektryka, diagnostyka komputerowa i kompleksowy serwis samochodowy w Ostrowie Wielkopolskim. Sprawdź zakres usług Auto Serwis Gl@bcio.",
+      ...serviceListMeta(),
     };
   }
 
@@ -355,6 +355,7 @@ function writeJsonFile(file, data) {
   fs.writeFileSync(file, JSON.stringify(data, null, 2), "utf8");
 }
 
+function serviceListMeta(){try{return readServiceMeta(DATA_DIR);}catch{return {...serviceDefaults};}}
 function services() {
   return readJsonFile(SERVICES_FILE, []);
 }
@@ -571,6 +572,15 @@ const seoMonitor=createSeoMonitor({
   return {audit,gsc,articles:publicKnowledge(DATA_DIR),allowedLinks:knowledgeLinks(),services:publishedLandingPages(DATA_DIR).map(p=>({path:"/uslugi/"+p.slug,title:p.title}))};
  }
 });
+function currentEditableMeta(route){if(!editableRoute(route))return null;const p=seoForPath(route);return p.status||p.robots.includes("noindex")?null:{title:p.title,description:p.description};}
+function saveEditableMeta(route,value){
+ if(route==="/"){patchCmsMeta(SITE_CONTENT_FILE,value);return;}
+ if(route==="/ecu-tcu"){patchCmsMeta(ECU_TCU_FILE,value);return;}
+ if(route==="/uslugi"){saveServiceMeta(DATA_DIR,value);return;}
+ const p=readLandingPages(DATA_DIR).find(p=>p.published&&"/uslugi/"+p.slug===route);
+ if(!p)throw Object.assign(Error("Nie znaleziono opublikowanej usługi."),{status:404});
+ saveLandingPage(DATA_DIR,{...p,metaTitle:value.title,description:value.description},realizations().map(r=>r.slug));
+}
 const contentOptimizer=createContentOptimizer({
  dir:DATA_DIR,
  context:async()=>{
@@ -581,11 +591,11 @@ const contentOptimizer=createContentOptimizer({
    ...realizations().filter(r=>typeof r?.slug==="string").map(r=>["/realizacje/"+encodeURIComponent(r.slug),[r.excerpt,r.description,r.content].filter(v=>typeof v==="string").join("\n")])
   ]);
   let gsc={state:SEO_NOINDEX?"staging-disabled":"not-configured",queries:[]},paired={state:gsc.state,rows:[]};
-  if(!SEO_NOINDEX){
+  if(!SEO_NOINDEX||googleOAuth.status().stagingTest){
    try{gsc=await searchConsole.report(28);}catch{gsc={state:"unavailable",queries:[]};}
    try{paired=await searchConsole.queryPages();}catch{paired={state:"unavailable",rows:[]};}
   }
-  return {origin:SITE_ORIGIN,pages:audit.pages.filter(p=>p.status===200&&(SEO_NOINDEX||!p.robots.includes("noindex"))).map(p=>({path:p.path,title:p.title,description:p.description,body:bodies.get(p.path)||""})),gsc,paired};
+  return {origin:SITE_ORIGIN,pages:audit.pages.filter(p=>p.status===200&&!seoForPath(p.path).robots.includes("noindex")).map(p=>({path:p.path,title:p.title,description:p.description,body:bodies.get(p.path)||""})),gsc,paired};
  }
 });
 const aiAutomation = createAiAutomation({
@@ -631,6 +641,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (url.pathname === "/api/seo/services-meta" && req.method === "GET") {sendJson(res,200,serviceListMeta(),{"cache-control":"no-store"});return;}
   if (url.pathname === "/api/services" && req.method === "GET") {
     sendJson(res, 200, services(), { "cache-control": "no-store" });
     return;
@@ -900,6 +911,32 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if(url.pathname==="/api/admin/seo/page-metadata"){
+    const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
+    if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
+    if(req.method!=="POST"){sendJson(res,405,{message:"Niedozwolona metoda"},headers);return;}
+    if(!trustedSeoWrite(req)||!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,403,{message:"Niedozwolone źródło lub format."},headers);return;}
+    if(SEO_NOINDEX&&googleOAuth.status().stagingTest&&req.headers.host!=="testowy.zarembatech.pl"){sendJson(res,403,{message:"Niedozwolona domena testowa."},headers);return;}
+    try{
+      const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size<=8192)chunks.push(chunk);}
+      if(size>8192){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
+      let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
+      if(input?.action==="apply"){
+        const result=applyPageMetadata({route:input.path,expected:input.expected,value:input.value,confirmed:input.confirmed,current:currentEditableMeta,save:saveEditableMeta});
+        sendJson(res,200,result,headers);return;
+      }
+      if(input?.action==="list"){
+        const pages=buildSeoAudit().pages.filter(p=>currentEditableMeta(p.path));
+        let gsc={state:SEO_NOINDEX?"staging-disabled":"not-configured"},paired={state:gsc.state,rows:[]};
+        if(!SEO_NOINDEX||googleOAuth.status().stagingTest){
+          try{gsc=await searchConsole.report(28);paired=await searchConsole.queryPages();}catch{paired={state:"unavailable",rows:[]};}
+        }
+        sendJson(res,200,{gscState:paired.state,startDate:gsc.startDate||null,endDate:gsc.endDate||null,pages:pageOpportunities({pages,paired,gsc,origin:SITE_ORIGIN})},headers);return;
+      }
+      sendJson(res,400,{message:"Nieznana operacja"},headers);
+    }catch(error){const status=[400,404,409].includes(error.status)?error.status:500;sendJson(res,status,{message:status===500?"Nie udało się odczytać lub zapisać metadanych.":error.message},headers);}
+    return;
+  }
   if(["/api/admin/seo/indexnow","/api/admin/seo/health","/api/admin/seo/optimizer"].includes(url.pathname)){
     const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
     if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
@@ -913,6 +950,7 @@ const server = http.createServer(async (req, res) => {
       if(size>2048){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
       let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
       if(!["run","initial"].includes(input?.action)||(!indexing&&input.action==="initial")){sendJson(res,400,{message:"Nieznana operacja"},headers);return;}
+      if(optimizing&&SEO_NOINDEX&&googleOAuth.status().stagingTest&&req.headers.host!=="testowy.zarembatech.pl"){sendJson(res,403,{message:"Niedozwolona domena testowa."},headers);return;}
       const result=indexing?await indexNow.tick({initial:input.action==="initial"}):await module.run();
       sendJson(res,200,{...module.status(),result},headers);
     }catch{sendJson(res,500,{message:"Nie udało się wykonać zadania SEO."},headers);}
@@ -930,7 +968,7 @@ const server = http.createServer(async (req, res) => {
       indexnow:safe(()=>{const a=indexNow.status();return {ready:a.ready,queued:a.queue.length,last:a.history[0]?.state||null};}),
       monitor:safe(()=>{const a=seoMonitor.status();return {enabled:a.enabled,last:a.reports[0]?.at||null};}),
       optimizer:safe(()=>{const a=contentOptimizer.status();return {last:a.reports[0]?.at||null,recommendations:a.reports[0]?.recommendations.length||0};}),
-      gsc:{configured:!SEO_NOINDEX&&searchConsole.status().configured},staging:SEO_NOINDEX
+      gsc:{configured:(!SEO_NOINDEX||googleOAuth.status().stagingTest)&&searchConsole.status().configured},staging:SEO_NOINDEX
     },headers);return;
   }
 
