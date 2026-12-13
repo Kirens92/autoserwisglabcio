@@ -740,3 +740,29 @@ test("Page metadata API requires admin, confirms writes and preserves staging ro
  assert.ok((await(await get("/uslugi")).text()).includes("<title>"+value.title+"</title>"));
  assert.equal((await post({...input,path:"/uslugi/serwis-peugeot"})).status,404);
 });
+
+test("Local Business Center stores only manual observations and posts behind admin authorization",async t=>{
+ const get=await fixture(t,{noindex:true});
+ const endpoint="/api/admin/seo/local-business";
+ assert.equal((await get(endpoint)).status,401);
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+ const post=input=>get(endpoint,{method:"POST",headers,body:JSON.stringify(input)});
+ const initial=await(await get(endpoint,{headers})).json();assert.equal(initial.snapshots.length,0);assert.equal(initial.posts.length,0);assert.equal(initial.reviewUrl,"");
+ assert.equal((await post({action:"review-link",url:"https://g.page.evil.invalid/test/review"})).status,400);
+ assert.equal((await post({action:"review-link",url:"https://g.page/fixture/review"})).status,200);
+ assert.equal((await post({action:"check",id:initial.checks[0].id,done:true})).status,200);
+ const snapshot={action:"snapshot",kind:"own",source:"Google Maps",phrase:"mechanik testowy",location:"centrum",date:"2026-12-13",rank:3,rating:4.8,reviews:100,note:"Fixture only"};
+ assert.equal((await post({...snapshot,rank:0})).status,400);
+ assert.equal((await post({...snapshot,date:"2026-02-31"})).status,400);
+ assert.equal((await post({...snapshot,rating:5.5})).status,400);
+ assert.equal((await post(snapshot)).status,200);
+ assert.equal((await post({...snapshot,kind:"competitor",name:"Testowy konkurent",rank:"not-found",rating:null,reviews:null})).status,200);
+ assert.equal((await post({action:"post",channel:"Facebook",title:"Test",body:"Prywatny szkic lokalny",date:"2026-12-14"})).status,200);
+ const state=await(await get(endpoint,{headers})).json();assert.equal(state.snapshots.length,2);assert.equal(state.snapshots[0].name,"Auto Serwis Gl@bcio");assert.equal(state.posts[0].status,"draft");assert.equal(state.checks[0].done,true);
+ assert.equal((await post({action:"post-status",id:state.posts[0].id,status:"published"})).status,200);
+ assert.equal((await get(endpoint,{method:"POST",headers:{...headers,origin:"https://other.invalid"},body:JSON.stringify({action:"check",id:initial.checks[0].id,done:false})})).status,403);
+ assert.ok(!(await(await get("/llms.txt")).text()).includes("Prywatny szkic lokalny"));
+ assert.equal((await post({action:"remove",collection:"snapshots",id:state.snapshots[1].id})).status,200);
+ assert.equal((await(await get(endpoint,{headers})).json()).snapshots.length,1);
+});
