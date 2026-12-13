@@ -53,8 +53,9 @@ export function createAiAutomation({dir,env=process.env,request=globalThis.fetch
   fs.mkdirSync(dir,{recursive:true});const tmp=file+"."+randomUUID()+".tmp";
   try{fs.writeFileSync(tmp,JSON.stringify(s,null,2),{flag:"wx",mode:0o600});fs.renameSync(tmp,file);}finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
  }
- const runtimeReady=()=>!staging&&env.AI_SEO_RUN==="1"&&env.AI_SEO_FREE_TIER_CONFIRMED==="1"&&Boolean(env.AI_SEO_GEMINI_KEY);
- function status(){const s=read();return {remainingTopics:[...topics,...s.extraTopics].filter(([id])=>!s.drafts.some(d=>d.topicId===id)).map(([id,title])=>({id,title})),config:{...DEFAULT_CONFIG,enabled:s.enabled},model:MODEL,ready:runtimeReady(),staging,clock:localClock(now()),attempts:s.attempts.slice(-90).reverse(),drafts:s.drafts.slice().reverse()};}
+ const stagingTest=staging&&env.AI_SEO_STAGING_TEST==="1"&&env.AI_SEO_RUN==="0"&&env.GSC_OAUTH_STAGING_TEST==="1"&&env.INDEXNOW_ENABLED!=="1"&&env.SEO_MONITOR_ENABLED!=="1"&&!env.GSC_SERVICE_ACCOUNT_JSON_B64;
+ const runtimeReady=()=>(staging?stagingTest:env.AI_SEO_RUN==="1"&&env.AI_SEO_STAGING_TEST!=="1")&&env.AI_SEO_FREE_TIER_CONFIRMED==="1"&&Boolean(env.AI_SEO_GEMINI_KEY);
+ function status(){const s=read();return {remainingTopics:[...topics,...s.extraTopics].filter(([id])=>!s.drafts.some(d=>d.topicId===id)).map(([id,title])=>({id,title})),config:{...DEFAULT_CONFIG,enabled:s.enabled},model:MODEL,ready:runtimeReady(),staging,stagingTest,schedulerActive:!staging&&runtimeReady()&&s.enabled,clock:localClock(now()),attempts:s.attempts.slice(-90).reverse(),drafts:s.drafts.slice().reverse()};}
  function addTopic(title,keywords){
   title=clean(title,180);
   if(!Array.isArray(keywords)||keywords.length>8)throw fail("Maksymalnie 8 słów kluczowych.");
@@ -72,7 +73,7 @@ export function createAiAutomation({dir,env=process.env,request=globalThis.fetch
  }
  async function run({scheduled=false}={}){
   const clock=localClock(now()),s=read();
-  if(!runtimeReady()||!s.enabled)return {state:"disabled"};
+  if(!runtimeReady()||!s.enabled||(staging&&scheduled))return {state:"disabled"};
   if(scheduled&&clock.time<DEFAULT_CONFIG.hour)return {state:"too-early"};
   if(s.attempts.some(x=>x.day===clock.day))return {state:"daily-limit"};
   if(s.drafts.filter(d=>d.status==="draft").length>=14)return {state:"review-backlog"};
@@ -93,9 +94,10 @@ export function createAiAutomation({dir,env=process.env,request=globalThis.fetch
    const rows=Array.isArray(c.queries)?c.queries:[];
    const score=topic=>rows.reduce((n,r)=>n+(topic[2].some(k=>String(r.key).toLocaleLowerCase("pl").includes(k))?Math.max(0,Number(r.impressions)||0):0),0);
    const topic=remaining.slice().sort((a,b)=>score(b)-score(a))[0];
+   if(staging&&(c.gscState!=="ready"||score(topic)<=0))return finish("gsc-required","Brak dopasowania do rzeczywistych danych GSC. Nie wywołano Gemini; próba dzienna została zapisana.");
    const links=["/","/uslugi","/ecu-tcu","/realizacje",...(Array.isArray(c.links)?c.links.filter(l=>/^\/uslugi\/[a-z0-9-]+$/.test(l)).slice(0,30):[])];
    const audit={pages:Number(c.pages)||0,flagged:Number(c.flagged)||0,sitemapCount:Number(c.sitemapCount)||0,searchConsole:c.gscState||"unavailable",topicImpressions:score(topic),priorityQueries:rows.filter(r=>Number(r.impressions)>0).sort((a,b)=>Number(b.impressions)-Number(a.impressions)).slice(0,10).map(r=>({query:String(r.key).slice(0,200),impressions:Number(r.impressions),clicks:Number(r.clicks)||0,ctr:Number(r.ctr)||0,position:Number(r.position)||0}))};
-   const prompt="Napisz po polsku szkic poradnika dla kierowców, temat: "+topic[1]+". Marka Auto Serwis Gl@bcio, Ostrów Wielkopolski. Nie twierdź, że warsztat wykonuje konkretne naprawy, jeśli nie ma potwierdzenia. Nie wymyślaj źródeł, cen, terminów, opinii ani danych klientów. Nie podawaj niezweryfikowanych parametrów technicznych lub instrukcji ryzykownych napraw. Wskazuj kiedy przerwać jazdę i skorzystać z profesjonalnej pomocy. Treść 400–700 słów, zwykły tekst, nagłówki H2 w osobnych liniach. Zwróć wyłącznie JSON: {title,metaTitle,description,body,faq:[{question,answer}],links:[ścieżki],facebook,googlePost,verify:[informacje do sprawdzenia]}. Wybierz tylko pasujące linki z listy "+JSON.stringify(links)+". Posty są szkicami, bez obietnic. Nie używaj HTML.";
+   const prompt="Napisz po polsku szkic poradnika dla kierowców, temat: "+topic[1]+". Marka Auto Serwis Gl@bcio, Ostrów Wielkopolski. Nie twierdź, że warsztat wykonuje konkretne naprawy, jeśli nie ma potwierdzenia. Nie wymyślaj źródeł, cen, terminów, opinii ani danych klientów. Nie podawaj niezweryfikowanych parametrów technicznych lub instrukcji ryzykownych napraw. Wskazuj kiedy przerwać jazdę i skorzystać z profesjonalnej pomocy. Treść 400–700 słów, zwykły tekst, nagłówki H2 zaczynaj od ## w osobnych liniach. Zwróć wyłącznie JSON: {title,metaTitle,description,body,faq:[{question,answer}],links:[ścieżki],facebook,googlePost,verify:[informacje do sprawdzenia]}. Wybierz tylko pasujące linki z listy "+JSON.stringify(links)+". Posty są szkicami, bez obietnic. Nie używaj HTML.";
    const response=await request("https://generativelanguage.googleapis.com/v1beta/models/"+MODEL+":generateContent",{method:"POST",redirect:"error",signal:AbortSignal.timeout(60000),headers:{"content-type":"application/json","x-goog-api-key":env.AI_SEO_GEMINI_KEY},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:"application/json",maxOutputTokens:8192,temperature:0.4}})});
    if(!response.ok)return finish(response.status===429?"quota":"error","Gemini HTTP "+response.status+"; bez ponawiania dziś.");
    const json=await response.json();const candidate=json.candidates?.[0];
@@ -108,7 +110,7 @@ export function createAiAutomation({dir,env=process.env,request=globalThis.fetch
   }catch{return finish("error","Nie udało się wygenerować lub zweryfikować szkicu. Bez ponawiania dziś.");}
  }
  function start(){
-  if(!runtimeReady())return null;
+  if(staging||!runtimeReady())return null;
   const tick=()=>{void run({scheduled:true}).catch(()=>console.warn("AI SEO: błąd lokalnego zadania"));};
   const timer=setInterval(tick,60000);timer.unref();tick();return timer;
  }
