@@ -58,7 +58,7 @@ async function fixture(t, { noindex = false, robots = "index, follow", publicCon
   const port = await freePort();
   const base = "http://127.0.0.1:" + port;
   const child = spawn(process.execPath, ["server/serve.mjs"], {
-    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", INDEXNOW_ENABLED:"0", INDEXNOW_KEY:"", SEO_MONITOR_ENABLED:"0", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_OAUTH_STAGING_TEST:"0", GSC_OAUTH_CLIENT_ID:"", GSC_OAUTH_CLIENT_SECRET:"", GSC_OAUTH_ENCRYPTION_KEY:"", GSC_OAUTH_REDIRECT_URI:"", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
+    env: { ...process.env, PORT: String(port), DIST_DIR: dist, DATA_DIR: data, SEO_NOINDEX: noindex ? "1" : "0", ADMIN_LOGIN: "seo-test", ADMIN_PASSWORD: "fixture-password", SESSION_SECRET: "fixture-secret-only-for-tests", INDEXNOW_ENABLED:"0", INDEXNOW_KEY:"", SEO_MONITOR_ENABLED:"0", AI_SEO_STAGING_TEST:"0", AI_SEO_RUN: "0", AI_SEO_FREE_TIER_CONFIRMED: "0", AI_SEO_GEMINI_KEY: "", GSC_OAUTH_STAGING_TEST:"0", GSC_OAUTH_CLIENT_ID:"", GSC_OAUTH_CLIENT_SECRET:"", GSC_OAUTH_ENCRYPTION_KEY:"", GSC_OAUTH_REDIRECT_URI:"", GSC_SERVICE_ACCOUNT_JSON_B64: "", GSC_PROPERTY: "sc-domain:autoserwisglabcio.pl" },
     stdio: "ignore",
   });
   t.after(async () => {
@@ -637,4 +637,34 @@ test("OAuth distinguishes Google property access errors from browser flow failur
   await assert.rejects(oauth.complete({state:new URL(flow.url).searchParams.get("state"),proof:flow.proof,code:"fixture"}),{oauthReason:reason});
   assert.equal(oauth.status().stored,false);
  }
+});
+
+test("Manual staging Gemini requires explicit Free Tier opt-in and GSC match, never schedules",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"ai-staging-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={AI_SEO_STAGING_TEST:"1",AI_SEO_RUN:"0",AI_SEO_FREE_TIER_CONFIRMED:"1",AI_SEO_GEMINI_KEY:"fake-key",GSC_OAUTH_STAGING_TEST:"1",INDEXNOW_ENABLED:"0",SEO_MONITOR_ENABLED:"0"};
+ let time=Date.parse("2026-12-01T04:00:00Z"),calls=0,contextCalls=0,available=false;
+ const output={title:"Diagbox – zakres diagnostyki",metaTitle:"Diagbox w Ostrowie",description:"Praktyczny opis diagnostyki samochodu i przygotowania do wizyty w warsztacie.",body:"Przykładowa treść poradnika do weryfikacji. ".repeat(30),faq:[{question:"Co sprawdzić?",answer:"Umów diagnostykę."}],links:["/uslugi"],facebook:"Szkic wpisu",googlePost:"Szkic Google",verify:["Potwierdzić zakres diagnostyki"]};
+ const opts={dir,env,staging:true,now:()=>time,context:async()=>{contextCalls++;return {gscState:available?"ready":"unavailable",queries:available?[{key:"diagbox PRIVATE-QUERY",impressions:100}]:[]};},request:async(url,options)=>{calls++;assert.ok(!options.body.includes("PRIVATE-QUERY"));assert.ok(options.body.includes("Diagbox"));return Response.json({candidates:[{finishReason:"STOP",content:{parts:[{text:JSON.stringify(output)}]}}]});}};
+ const agent=createAiAutomation(opts);
+ assert.equal(agent.status().ready,true);
+ assert.equal(agent.status().schedulerActive,false);
+ assert.equal(agent.start(),null);
+ assert.equal((await agent.run({scheduled:true})).state,"disabled");
+ assert.equal(contextCalls,0);
+ for(const overrides of [{AI_SEO_STAGING_TEST:"0"},{AI_SEO_RUN:"1"},{AI_SEO_FREE_TIER_CONFIRMED:"0"},{GSC_OAUTH_STAGING_TEST:"0"},{INDEXNOW_ENABLED:"1"},{SEO_MONITOR_ENABLED:"1"},{GSC_SERVICE_ACCOUNT_JSON_B64:"fixture"}]){
+  assert.equal((await createAiAutomation({...opts,env:{...env,...overrides}}).run()).state,"disabled");
+ }
+ assert.equal((await agent.run()).state,"gsc-required");
+ assert.equal(calls,0);
+ assert.equal((await agent.run()).state,"daily-limit");
+ time+=86400000;available=true;
+ assert.equal((await agent.run()).state,"success");
+ assert.equal(calls,1);
+ assert.equal(agent.status().drafts[0].status,"draft");
+ assert.equal(agent.status().drafts[0].topicId,"diagbox");
+ assert.equal(agent.status().drafts[0].audit.topicImpressions,100);
+ assert.equal((await createAiAutomation(opts).run()).state,"daily-limit");
+ assert.equal(createAiAutomation({...opts,staging:false,env:{...env,AI_SEO_RUN:"1"}}).status().ready,false);
+ assert.equal(checkConfig({...env,DATA_DIR:dir},"staging").find(x=>x.name==="AI_SEO_RUN").ok,true);
+ assert.equal(checkConfig({...env,DATA_DIR:dir},"production").find(x=>x.name==="AI_SEO_STAGING_TEST").ok,false);
 });
