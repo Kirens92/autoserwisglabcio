@@ -531,7 +531,7 @@ test("Preflight flags unsafe staging configuration without exposing credentials"
 });
 test("SEO API matrix rejects anonymous access, malformed cookies and cross-origin writes",async t=>{
  const get=await fixture(t);
- const routes=["audit","marketing","search-console","landing-pages","ai-automation","knowledge","indexnow","health","optimizer","overview"];
+ const routes=["audit","marketing","search-console","landing-pages","ai-automation","knowledge","indexnow","health","optimizer","overview","google/status","local-business","page-metadata","performance"];
  for(const route of routes){
   const endpoint="/api/admin/seo/"+route;
   assert.equal((await get(endpoint)).status,401);
@@ -540,7 +540,7 @@ test("SEO API matrix rejects anonymous access, malformed cookies and cross-origi
  }
  const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
  const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json",origin:"https://other.invalid"};
- for(const route of ["marketing","landing-pages","ai-automation","knowledge","indexnow","health","optimizer"]){
+ for(const route of ["marketing","landing-pages","ai-automation","knowledge","indexnow","health","optimizer","local-business","page-metadata","performance"]){
   const r=await get("/api/admin/seo/"+route,{method:"POST",headers,body:"{}"});assert.equal(r.status,403,route);
  }
  assert.equal((await get("/")).status,200);
@@ -789,4 +789,41 @@ test("Performance API protects private history and records staging reports witho
  assert.equal((await(await post(7)).json()).result.state,"cooldown");
  assert.equal((await(await post(28)).json()).result.state,"success");
  assert.equal((await(await get(endpoint,{headers})).json()).reports.length,2);
+});
+
+test("Release smoke command checks staging and production locally without external calls",async t=>{
+ const {releaseCheck}=await import("../scripts/seo-release-check.mjs");
+ for(const mode of ["staging","production"]){
+  const get=await fixture(t,{noindex:mode==="staging",publicContent:true});
+  const rows=await releaseCheck({base:"http://localhost",mode,request:(url,opts)=>{const u=new URL(url);return get(u.pathname+u.search,opts);}});
+  assert.equal(rows.length,30);
+  assert.deepEqual(rows.filter(r=>!r.ok).map(r=>r.route),[],mode);
+ }
+});
+test("Admin login rejects invalid and oversized input, legacy CMS writes reject cross-origin requests",async t=>{
+ const get=await fixture(t,{publicContent:true});const login="/api/admin/login",headers={"content-type":"application/json"};
+ const post=(body,extra={})=>get(login,{method:"POST",headers:{...headers,...extra},body});
+ assert.equal((await post("null")).status,400);
+ assert.equal((await post("[]")).status,400);
+ assert.equal((await post(JSON.stringify({login:"x".repeat(9000)}))).status,413);
+ assert.equal((await post('{"login":"seo-test","password":"fixture-password"}',{origin:"https://other.invalid"})).status,403);
+ const authenticated=await post('{"login":"seo-test","password":"fixture-password"}');assert.equal(authenticated.status,200);assert.equal(authenticated.headers.get("cache-control"),"no-store");assert.match(authenticated.headers.get("x-robots-tag"),/noindex/);
+ const cookie=authenticated.headers.get("set-cookie").split(";")[0];
+ for(const p of ["site-content","services","realizations","ecu-tcu"]){
+  const r=await get("/api/admin/"+p,{method:"PUT",headers:{...headers,cookie,origin:"https://other.invalid"},body:"{}"});assert.equal(r.status,403,p);
+ }
+ assert.equal((await get("/api/admin/upload",{method:"POST",headers:{cookie,origin:"https://other.invalid"},body:"test"})).status,403);
+ assert.equal((await get("/")).status,200);
+});
+test("Production preflight validates current CMS data and blocks test flags",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"release-preflight-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const env={DATA_DIR:dir,SEO_NOINDEX:"0",ADMIN_LOGIN:"test",ADMIN_PASSWORD:"fixture-password",SESSION_SECRET:"x".repeat(32)};
+ const find=(e,mode,name)=>checkConfig(e,mode).find(x=>x.name===name).ok;
+ assert.equal(find(env,"production","CMS_DATA"),false);
+ await writeFile(join(dir,"site-content.json"),JSON.stringify({seo:{title:"Warsztat",description:"Opis warsztatu",robots:"index, follow"}}));
+ await writeFile(join(dir,"services.json"),"[]");await writeFile(join(dir,"realizations.json"),"[]");
+ assert.equal(find(env,"production","CMS_DATA"),true);
+ assert.equal(find({...env,AI_SEO_STAGING_TEST:"1"},"production","AI_SEO_STAGING_TEST"),false);
+ assert.equal(find({...env,SEO_NOINDEX:"1",SEO_MONITOR_ENABLED:"1"},"staging","SEO_MONITOR_ENABLED"),false);
+ assert.equal(find({...env,SEO_NOINDEX:"true"},"production","SEO_FLAGS"),false);
 });
