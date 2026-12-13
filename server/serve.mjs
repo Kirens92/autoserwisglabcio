@@ -552,10 +552,10 @@ function knowledgeLinks(){
 
 function publicIndexSnapshot(){
   // Fail closed on damaged optional stores rather than reporting false removals.
-  readLandingPages(DATA_DIR);readKnowledge(DATA_DIR);
+  readLandingPages(DATA_DIR);readKnowledge(DATA_DIR);readServiceMeta(DATA_DIR);
   const articles=publicKnowledge(DATA_DIR),landing=publishedLandingPages(DATA_DIR),records=realizations(),config=siteContent(),serviceList=services();
   const raw=[
-    ["/",config],["/uslugi",{serviceList,landing,hasKnowledge:articles.length>0}],["/ecu-tcu",ecuTcuContent()],["/realizacje",records],
+    ["/",config],["/uslugi",{serviceList,landing,hasKnowledge:articles.length>0,meta:readServiceMeta(DATA_DIR)}],["/ecu-tcu",ecuTcuContent()],["/realizacje",records],
     ...records.filter(r=>typeof r?.slug==="string"&&r.slug.trim()).map(r=>["/realizacje/"+encodeURIComponent(r.slug.trim()),r]),
     ...landing.map(p=>["/uslugi/"+p.slug,p]),
     ...(articles.length?[["/poradniki",articles.map(a=>[a.slug,a.title,a.description,a.updatedAt])],...articles.map(a=>["/poradniki/"+a.slug,a])]:[])
@@ -641,7 +641,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname === "/api/seo/services-meta" && req.method === "GET") {sendJson(res,200,serviceListMeta(),{"cache-control":"no-store"});return;}
+  if (url.pathname === "/api/seo/services-meta" && req.method === "GET") {sendJson(res,200,{...serviceListMeta(),canonical:SITE_ORIGIN+"/uslugi",robots:SEO_NOINDEX?"noindex, nofollow":"index, follow"},{"cache-control":"no-store"});return;}
   if (url.pathname === "/api/services" && req.method === "GET") {
     sendJson(res, 200, services(), { "cache-control": "no-store" });
     return;
