@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {pathToFileURL} from "node:url";
-const digest=file=>createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+function digest(file){
+ const hash=createHash("sha256"),buffer=Buffer.allocUnsafe(1024*1024),fd=fs.openSync(file,"r");
+ try{let n;while((n=fs.readSync(fd,buffer,0,buffer.length,null))>0)hash.update(buffer.subarray(0,n));return hash.digest("hex");}finally{fs.closeSync(fd);}
+}
 function walk(root,relative=""){
  const entries=[];
  for(const item of fs.readdirSync(path.join(root,relative),{withFileTypes:true})){
@@ -32,6 +35,7 @@ function copyVerified(source,dest,files,manifest){
    fs.copyFileSync(from,to,fs.constants.COPYFILE_EXCL);fs.chmodSync(to,0o600);
   }
   if(JSON.stringify(walk(target))!==JSON.stringify(files))throw Error("Checksum verification failed");
+  if(JSON.stringify(walk(source))!==JSON.stringify(files))throw Error("Source changed during copy; stop writes and retry");
   if(manifest)fs.writeFileSync(path.join(temp,"manifest.json"),JSON.stringify(manifest,null,2),{flag:"wx",mode:0o600});
   if(fs.existsSync(dest))throw Error("Destination exists");
   fs.renameSync(temp,dest);
