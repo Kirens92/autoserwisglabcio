@@ -36,12 +36,13 @@ const SESSION_SECRET = process.env.SESSION_SECRET;
 const GOOGLE_PLACES_API_KEY = process.env.GOOGLE_PLACES_API_KEY;
 const GOOGLE_PLACE_ID = process.env.GOOGLE_PLACE_ID || "ChIJeY3aNu-1GkcRNZCeCraEeZI";
 
-function readBody(req) {
+function readBody(req,limit=Infinity) {
   return new Promise((resolve) => {
-    const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
+    const chunks = [];let size=0;
+    req.on("data", (c) => {size+=c.length;if(size<=limit)chunks.push(c);else chunks.length=0;});
+    req.on("end", () => resolve(size>limit?null:Buffer.concat(chunks)));
     req.on("error", () => resolve(Buffer.alloc(0)));
+    req.on("aborted", () => resolve(Buffer.alloc(0)));
   });
 }
 
@@ -354,7 +355,8 @@ function readJsonFile(file, fallback) {
 
 function writeJsonFile(file, data) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data, null, 2), "utf8");
+  const temporary=file+"."+crypto.randomUUID()+".tmp";
+  try{fs.writeFileSync(temporary,JSON.stringify(data,null,2),{flag:"wx",mode:0o600});fs.renameSync(temporary,file);}finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
 }
 
 function serviceListMeta(){try{return readServiceMeta(DATA_DIR);}catch{return {...serviceDefaults};}}
@@ -622,6 +624,12 @@ const performanceCenter=createPerformanceCenter({dir:DATA_DIR,staging:SEO_NOINDE
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (SEO_NOINDEX) res.setHeader("x-robots-tag", "noindex, nofollow");
+  if(url.pathname.startsWith("/api/admin/")){
+    res.setHeader("cache-control","no-store");res.setHeader("x-robots-tag","noindex, nofollow");res.setHeader("x-content-type-options","nosniff");
+    if(["POST","PUT","PATCH","DELETE"].includes(req.method)&&!trustedSeoWrite(req)&&(isAdmin(req)||["/api/admin/login","/api/admin/logout"].includes(url.pathname))){
+      sendJson(res,403,{message:"Niedozwolone źródło"});return;
+    }
+  }
   const indexKey=indexNow.keyForPath(url.pathname);
   if(indexKey&&["GET","HEAD"].includes(req.method)){res.writeHead(200,{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"});res.end(req.method==="HEAD"?"":indexKey);return;}
   if (["/nowa-strona", "/nowa-strona/"].includes(url.pathname) && ["GET", "HEAD"].includes(req.method)) {
@@ -690,7 +698,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const data = JSON.parse((await readBody(req)).toString("utf8"));
+      const data = JSON.parse((await readBody(req,8*1024*1024)).toString("utf8"));
       if (!validSiteContent(data)) throw new Error("invalid");
       writeJsonFile(SITE_CONTENT_FILE, data);
       sendJson(res, 200, data, { "cache-control": "no-store" });
@@ -706,7 +714,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const data = JSON.parse((await readBody(req)).toString("utf8"));
+      const data = JSON.parse((await readBody(req,8*1024*1024)).toString("utf8"));
       if (!validEcuTcuContent(data)) throw new Error("invalid");
       writeJsonFile(ECU_TCU_FILE, data);
       sendJson(res, 200, data, { "cache-control": "no-store" });
@@ -722,7 +730,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const data = JSON.parse((await readBody(req)).toString("utf8"));
+      const data = JSON.parse((await readBody(req,8*1024*1024)).toString("utf8"));
       if (!Array.isArray(data)) throw new Error();
       writeJsonFile(REALIZATIONS_FILE, data);
       sendJson(res, 200, data);
@@ -738,8 +746,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const original = path.basename(url.searchParams.get("name") || "image.jpg").replace(/[^a-zA-Z0-9._-]/g, "_");
-    const body = await readBody(req);
-    if (!body.length || body.length > 8 * 1024 * 1024) {
+    const body = await readBody(req,8*1024*1024);
+    if (!body || !body.length) {
       sendJson(res, 400, { message: "Nieprawidłowy plik" });
       return;
     }
@@ -758,7 +766,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const ext = path.extname(target).toLowerCase();
-    res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
+    res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream", "x-content-type-options":"nosniff", "content-security-policy":"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" });
     fs.createReadStream(target).pipe(res);
     return;
   }
@@ -1035,7 +1043,10 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/api/admin/login" && req.method === "POST") {
     let body = {};
     try {
-      body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+      const raw=await readBody(req,8192);
+      if(raw===null){sendJson(res,413,{message:"Zbyt duże żądanie"});return;}
+      body = JSON.parse(raw.toString("utf8") || "{}");
+      if(!body||typeof body!=="object"||Array.isArray(body))throw Error("Invalid login payload");
     } catch {
       sendJson(res, 400, { message: "Nieprawidłowe dane logowania" });
       return;
@@ -1061,7 +1072,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     try {
-      const data = JSON.parse((await readBody(req)).toString("utf8"));
+      const data = JSON.parse((await readBody(req,8*1024*1024)).toString("utf8"));
       if (!validServices(data)) throw new Error("invalid");
       writeJsonFile(SERVICES_FILE, data);
       sendJson(res, 200, data);
