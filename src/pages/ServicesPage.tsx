@@ -161,6 +161,18 @@ function ServiceModal({ service, onClose }: { service: Service; onClose: () => v
 
 export default function ServicesPage() {
   const [services, setServices] = useState<Service[]>(fallback);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch("/api/seo/services-meta",{cache:"no-store",signal:controller.signal}).then(r=>r.ok?r.json():null).then(meta=>{
+      if(!meta||controller.signal.aborted||typeof meta.title!=="string"||typeof meta.description!=="string")return;
+      document.title=meta.title;
+      for(const [selector,value] of [['meta[name="description"]',meta.description],['meta[name="robots"]',meta.robots],['meta[property="og:title"]',meta.title],['meta[property="og:description"]',meta.description],['meta[property="og:url"]',meta.canonical],['meta[name="twitter:title"]',meta.title],['meta[name="twitter:description"]',meta.description]]){
+        if(typeof value==="string")document.querySelector(selector)?.setAttribute("content",value);
+      }
+      if(typeof meta.canonical==="string")document.querySelector('link[rel="canonical"]')?.setAttribute("href",meta.canonical);
+    }).catch(()=>undefined);
+    return()=>controller.abort();
+  },[]);
   const [activeService, setActiveService] = useState<Service | null>(null);
   const [hasKnowledge,setHasKnowledge]=useState(false);
   useEffect(()=>{const c=new AbortController();fetch("/api/seo/knowledge",{signal:c.signal,cache:"no-store"}).then(r=>r.ok?r.json():[]).then(v=>{if(!c.signal.aborted)setHasKnowledge(Array.isArray(v)&&v.length>0);}).catch(()=>undefined);return()=>c.abort();},[]);
