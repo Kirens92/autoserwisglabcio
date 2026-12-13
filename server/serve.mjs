@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { readMarketing, updateMarketing } from "./seo-marketing.mjs";
+import { readLocalBusiness,updateLocalBusiness } from "./seo-local-business.mjs";
 import { createSearchConsole } from "./search-console.mjs";
 import { readLandingPages, publishedLandingPages, saveLandingPage } from "./seo-landing-pages.mjs";
 import { createAiAutomation } from "./seo-ai-automation.mjs";
@@ -749,6 +750,22 @@ const server = http.createServer(async (req, res) => {
     const ext = path.extname(target).toLowerCase();
     res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
     fs.createReadStream(target).pipe(res);
+    return;
+  }
+
+  if(url.pathname==="/api/admin/seo/local-business"){
+    const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
+    if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
+    if(!["GET","POST"].includes(req.method)){sendJson(res,405,{message:"Niedozwolona metoda"},{...headers,allow:"GET, POST"});return;}
+    try{
+      if(req.method==="GET"){sendJson(res,200,readLocalBusiness(DATA_DIR),headers);return;}
+      if(!trustedSeoWrite(req)){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
+      if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
+      let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size<=16384)chunks.push(chunk);}
+      if(size>16384){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
+      let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
+      sendJson(res,200,updateLocalBusiness(DATA_DIR,input),headers);
+    }catch(error){sendJson(res,error.status===400?400:500,{message:error.status===400?error.message:"Nie udało się odczytać lub zapisać danych lokalnych."},headers);}
     return;
   }
 
