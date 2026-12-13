@@ -132,7 +132,7 @@ export const defaultSiteContent: SiteContent = {
   seo: {
     title: "Auto Serwis Gl@bcio – Peugeot i Citroën | Ostrów Wielkopolski",
     description: "Auto Serwis Gl@bcio w Ostrowie Wielkopolskim. Specjalizacja Peugeot i Citroën, diagnostyka, mechanika, elektryka, ECU/TCU i kompleksowy serwis samochodowy.",
-    robots: "noindex, follow",
+    robots: "index, follow",
   },
   business: {
     phone: "+48 530 978 968",

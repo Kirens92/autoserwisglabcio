@@ -135,7 +135,7 @@ export default function NewHomepage() {
   useEffect(() => {
     document.title = content.seo.title;
     ensureMeta("description").content = content.seo.description;
-    ensureMeta("robots").content = content.seo.robots;
+    ensureMeta("robots").content = document.documentElement.dataset.seoNoindex === "1" ? "noindex, nofollow" : content.seo.robots;
   }, [content.seo]);
 
   const business = content.business;
@@ -191,7 +191,7 @@ export default function NewHomepage() {
 
   return (
     <main className="home-page">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
+      {!document.querySelector('#seo-server-schema[data-route="/"]') && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replaceAll("<", "\\u003c") }} />}
 
       <div className="home-topbar">
         <div className="home-shell home-topbar__inner">
@@ -254,7 +254,7 @@ export default function NewHomepage() {
           </div>
 
           <div className="home-hero__media">
-            <img src={heroImage} alt={content.hero.imageAlt} />
+            <img src={heroImage} alt={content.hero.imageAlt} loading="eager" fetchPriority="high" decoding="async" />
           </div>
         </div>
       </section>
@@ -271,7 +271,7 @@ export default function NewHomepage() {
               const image = brand.image || heroBg;
               return (
                 <article key={`${brand.name}-${index}`} className="home-brand-card">
-                  <img src={image} alt={brand.imageAlt || brand.name} />
+                  <img src={image} alt={brand.imageAlt || brand.name} loading="lazy" decoding="async" />
                   <div className="home-brand-card__overlay" />
                   <div className="home-brand-card__content">
                     <span>Specjalizacja {String(index + 1).padStart(2, "0")}</span>
@@ -299,7 +299,7 @@ export default function NewHomepage() {
               const serviceFallbacks = [heroBg, aboutFallback, heroBg, aboutFallback, heroBg, aboutFallback];
               return (
                 <article key={`${service.title}-${index}`} className="home-service-card">
-                  <div className="home-service-card__image"><img src={service.image || serviceFallbacks[index % serviceFallbacks.length]} alt={service.title} /></div>
+                  <div className="home-service-card__image"><img src={service.image || serviceFallbacks[index % serviceFallbacks.length]} alt={service.title} loading="lazy" decoding="async" /></div>
                   <div className="home-service-card__body">
                     <div className="home-service-card__icon"><Icon /></div>
                     <h3>{service.title}</h3>
@@ -324,7 +324,7 @@ export default function NewHomepage() {
             <div className="home-realization-grid">
               {realizations.map((item) => (
                 <a key={item.slug} href={`/realizacje/${item.slug}`} className="home-realization-card">
-                  <div className="home-realization-card__image">{item.image ? <img src={item.image} alt={item.title} /> : <div className="home-realization-placeholder"><Wrench /></div>}</div>
+                  <div className="home-realization-card__image">{item.image ? <img src={item.image} alt={item.title} loading="lazy" decoding="async" /> : <div className="home-realization-placeholder"><Wrench /></div>}</div>
                   <div className="home-realization-card__body"><span>{item.category === "ecu-tcu" ? "ECU / TCU" : "Realizacja"}</span><h3>{item.title}</h3><p>{item.excerpt}</p><b>Zobacz szczegóły <ExternalLink /></b></div>
                 </a>
               ))}
@@ -338,7 +338,7 @@ export default function NewHomepage() {
 
       <section id="o-nas" className="home-section home-about">
         <div className="home-shell home-about__grid">
-          <div className="home-about__image"><img src={aboutImage} alt={content.about.imageAlt} /><div className="home-about__badge"><Award /><strong>{content.about.stats[0]?.value || "10+"}</strong><span>{content.about.stats[0]?.label || "lat doświadczenia"}</span></div></div>
+          <div className="home-about__image"><img src={aboutImage} alt={content.about.imageAlt} loading="lazy" decoding="async" /><div className="home-about__badge"><Award /><strong>{content.about.stats[0]?.value || "10+"}</strong><span>{content.about.stats[0]?.label || "lat doświadczenia"}</span></div></div>
           <div className="home-about__copy">
             <SectionKicker>{content.about.eyebrow}</SectionKicker>
             <h2>{content.about.title}</h2>
@@ -380,7 +380,7 @@ export default function NewHomepage() {
               <article key={review.id || index} className="home-review-card">
                 <div className="home-review-stars">{Array.from({ length: 5 }).map((_, starIndex) => <Star key={starIndex} />)}</div>
                 <p>“{review.text || "Profesjonalna obsługa i bardzo dobry kontakt."}”</p>
-                <div className="home-review-author"><div>{review.author?.photoUri ? <img src={review.author.photoUri} alt="" /> : <span>{(review.author?.name || "K").slice(0, 1)}</span>}</div><strong>{review.author?.name || "Klient Google"}</strong></div>
+                <div className="home-review-author"><div>{review.author?.photoUri ? <img src={review.author.photoUri} alt="" loading="lazy" decoding="async" /> : <span>{(review.author?.name || "K").slice(0, 1)}</span>}</div><strong>{review.author?.name || "Klient Google"}</strong></div>
               </article>
             ))}
           </div>
@@ -389,7 +389,7 @@ export default function NewHomepage() {
 
       <section className="home-shipping">
         <div className="home-shell">
-          <div className="home-shipping__frame"><img src={shippingImage} alt={content.shipping.imageAlt} /></div>
+          <div className="home-shipping__frame"><img src={shippingImage} alt={content.shipping.imageAlt} loading="lazy" decoding="async" /></div>
           <div className="home-shipping__caption"><div><SectionKicker>{content.shipping.eyebrow}</SectionKicker><h2>{content.shipping.title}</h2><p>{content.shipping.description}</p></div><a href="/ecu-tcu" className="home-btn home-btn--gold">{content.shipping.buttonLabel}<ArrowRight /></a></div>
         </div>
       </section>

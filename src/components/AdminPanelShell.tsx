@@ -24,6 +24,7 @@ const items = [
   ["/admin/partnerzy", "Partnerzy", Handshake],
   ["/admin/opinie", "Opinie Google", Star],
   ["/admin/seo", "SEO", BarChart3],
+  ["/admin/seo-center", "SEO & Marketing", BarChart3],
   ["/admin/ustawienia", "Ustawienia", Settings],
 ] as const;
 
@@ -71,7 +72,7 @@ export default function AdminPanelShell({ activePath, title, eyebrow, previewHre
         </aside>
 
         <section className="min-w-0">
-          <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090a09]/96 backdrop-blur-xl">
+          <header className={`${activePath === "/admin/seo-center" ? "relative" : "sticky top-0 z-40"} border-b border-white/10 bg-[#090a09]/96 backdrop-blur-xl`}>
             <div className="flex min-h-[70px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
               <div>
                 <div className="text-lg font-bold">{title}</div>
