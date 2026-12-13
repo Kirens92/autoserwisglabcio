@@ -5,6 +5,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { readMarketing, updateMarketing } from "./seo-marketing.mjs";
 import { readLocalBusiness,updateLocalBusiness } from "./seo-local-business.mjs";
+import { createPerformanceCenter } from "./seo-performance.mjs";
 import { createSearchConsole } from "./search-console.mjs";
 import { readLandingPages, publishedLandingPages, saveLandingPage } from "./seo-landing-pages.mjs";
 import { createAiAutomation } from "./seo-ai-automation.mjs";
@@ -609,6 +610,15 @@ const aiAutomation = createAiAutomation({
   },
 });
 
+const performanceCenter=createPerformanceCenter({dir:DATA_DIR,staging:SEO_NOINDEX,origin:SITE_ORIGIN,context:async days=>{
+ const state=SEO_NOINDEX&&!googleOAuth.status().stagingTest?"staging-disabled":"not-configured";
+ let current={state},previous={state};
+ if(!SEO_NOINDEX||googleOAuth.status().stagingTest){
+  [current,previous]=await Promise.all([searchConsole.report(days).catch(()=>({state:"unavailable"})),searchConsole.report(days,true).catch(()=>({state:"unavailable"}))]);
+ }
+ return {current,previous,articles:publicKnowledge(DATA_DIR),local:readLocalBusiness(DATA_DIR),aiDrafts:aiAutomation.status().drafts};
+}});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (SEO_NOINDEX) res.setHeader("x-robots-tag", "noindex, nofollow");
@@ -750,6 +760,25 @@ const server = http.createServer(async (req, res) => {
     const ext = path.extname(target).toLowerCase();
     res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
     fs.createReadStream(target).pipe(res);
+    return;
+  }
+
+  if(url.pathname==="/api/admin/seo/performance"){
+    const headers={"cache-control":"no-store","x-robots-tag":"noindex, nofollow"};
+    if(!isAdmin(req)){sendJson(res,401,{message:"Brak dostępu"},headers);return;}
+    if(!["GET","POST"].includes(req.method)){sendJson(res,405,{message:"Niedozwolona metoda"},{...headers,allow:"GET, POST"});return;}
+    try{
+      if(req.method==="GET"){sendJson(res,200,performanceCenter.status(),headers);return;}
+      if(!trustedSeoWrite(req)){sendJson(res,403,{message:"Niedozwolone źródło"},headers);return;}
+      if(SEO_NOINDEX&&googleOAuth.status().stagingTest&&req.headers.host!=="testowy.zarembatech.pl"){sendJson(res,403,{message:"Niedozwolona domena testowa."},headers);return;}
+      if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||"")){sendJson(res,415,{message:"Wymagany JSON"},headers);return;}
+      let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size<=2048)chunks.push(chunk);}
+      if(size>2048){sendJson(res,413,{message:"Zbyt duże żądanie"},headers);return;}
+      let input;try{input=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{sendJson(res,400,{message:"Nieprawidłowy JSON"},headers);return;}
+      if(input?.action!=="run"){sendJson(res,400,{message:"Nieznana operacja"},headers);return;}
+      const result=await performanceCenter.run(input.days);
+      sendJson(res,200,{...performanceCenter.status(),result},headers);
+    }catch(error){sendJson(res,error.status===400?400:500,{message:error.status===400?error.message:"Nie udało się przygotować raportu."},headers);}
     return;
   }
 
