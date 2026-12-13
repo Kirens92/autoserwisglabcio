@@ -24,7 +24,8 @@ jobs:
           node-version: "22"
           cache: npm
       - name: Check server syntax
-        run: node --check server/serve.mjs
+        run: |
+          for file in server/*.mjs scripts/seo-*.mjs; do node --check "$file"; done
       - name: HTTP smoke tests (source template)
         run: node --test scripts/seo-smoke.test.mjs
       - name: Install dependencies
