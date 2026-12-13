@@ -68,7 +68,7 @@ try{
  await page.goto(origin+"/admin/seo-center");
  await page.getByRole("heading",{name:"Centrum widoczności"}).waitFor();
  assert.equal(await page.locator("header").filter({hasText:"SEO & Marketing Center"}).evaluate(el=>getComputedStyle(el).position),"relative","SEO header must not overlay scrolling reports");
- for(const [tab,heading] of [["Local SEO i AI","Local SEO & AI Visibility"],["Local Business","Local Business Center"],["Marketing Studio","Marketing Studio"],["Search Console","Google Search Console"],["Podstrony SEO","Podstrony usługowe SEO"],["AI Automation","AI Automation Center"],["Baza wiedzy","Gl@bcio Knowledge Center"],["Indeksacja i Health","Indeksacja i SEO Health Monitor"],["Content Optimizer","Content Optimizer & Automation Overview"],["Integracje i narzędzia","Narzędzia bez płatnych abonamentów"]]){
+ for(const [tab,heading] of [["Local SEO i AI","Local SEO & AI Visibility"],["Local Business","Local Business Center"],["Marketing Studio","Marketing Studio"],["Raporty SEO","SEO Performance & Reporting Center"],["Search Console","Google Search Console"],["Podstrony SEO","Podstrony usługowe SEO"],["AI Automation","AI Automation Center"],["Baza wiedzy","Gl@bcio Knowledge Center"],["Indeksacja i Health","Indeksacja i SEO Health Monitor"],["Content Optimizer","Content Optimizer & Automation Overview"],["Integracje i narzędzia","Narzędzia bez płatnych abonamentów"]]){
   await page.getByRole("button",{name:tab,exact:true}).click();
   await page.getByRole("heading",{name:heading,exact:true}).waitFor();
  }
@@ -94,6 +94,17 @@ try{
  const [qr]=await Promise.all([page.waitForEvent("download"),png.click()]);
  const qrBytes=await readFile(await qr.path());assert.equal(qrBytes.readUInt32BE(16),1080);assert.equal(qrBytes.readUInt32BE(20),1350);
  await page.screenshot({path:join(screenshots,"admin-marketing-studio.png"),animations:"disabled"});
+ await page.setViewportSize({width:390,height:844});await checkOverflow(page);await page.setViewportSize({width:1440,height:900});
+ await page.getByRole("button",{name:"Raporty SEO",exact:true}).click();
+ await page.getByRole("heading",{name:"SEO Performance & Reporting Center",exact:true}).waitFor();
+ await page.getByLabel("Okres raportu",{exact:true}).selectOption("7");
+ await page.getByRole("button",{name:"Generuj raport",exact:true}).click();
+ await page.getByRole("heading",{name:"Porównanie okresów",exact:true}).waitFor();
+ await page.getByText("Zapisano raport.",{exact:true}).waitFor();
+ const [reportDownload]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"Pobierz raport HTML (druk / PDF)",exact:true}).click()]);
+ const reportHtml=await readFile(await reportDownload.path(),"utf8");
+ assert.ok(reportHtml.includes("ŚRODOWISKO TESTOWE"));assert.ok(reportHtml.includes("staging-disabled"));assert.ok(reportHtml.includes("Raport SEO Gl@bcio"));assert.ok(!reportHtml.includes("<script"));
+ await page.screenshot({path:join(screenshots,"admin-performance.png"),animations:"disabled"});
  await page.setViewportSize({width:390,height:844});await checkOverflow(page);await page.setViewportSize({width:1440,height:900});
  await page.getByRole("button",{name:"Search Console",exact:true}).click();
  await page.getByText("OAuth zablokowany na stagingu.",{exact:true}).waitFor();
