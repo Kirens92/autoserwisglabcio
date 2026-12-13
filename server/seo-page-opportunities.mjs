@@ -17,7 +17,7 @@ function write(file,value){
 export function readServiceMeta(dir){
  try{return validate(JSON.parse(fs.readFileSync(path.join(dir,"seo-services-meta.json"),"utf8")));}catch(e){if(e.code==="ENOENT")return {...serviceDefaults};throw e;}
 }
-export function saveServiceMeta(dir,value){const next=validate(value);write(path.join(dir,"seo-services-meta.json"),next);return next;}
+export function saveServiceMeta(dir,value){readServiceMeta(dir);const next=validate(value);write(path.join(dir,"seo-services-meta.json"),next);return next;}
 export function patchCmsMeta(file,value){
  const next=validate(value);
  const current=JSON.parse(fs.readFileSync(file,"utf8"));
