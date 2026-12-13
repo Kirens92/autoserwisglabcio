@@ -766,3 +766,27 @@ test("Local Business Center stores only manual observations and posts behind adm
  assert.equal((await post({action:"remove",collection:"snapshots",id:state.snapshots[1].id})).status,200);
  assert.equal((await(await get(endpoint,{headers})).json()).snapshots.length,1);
 });
+
+test("Performance reports compare equal non-overlapping windows and preserve missing metrics",async()=>{
+ const {periodsFor,buildPerformance}=await import("../server/seo-performance.mjs");
+ const time=Date.parse("2026-12-13T12:00:00Z"),w=periodsFor(time,7);
+ assert.deepEqual(w,{current:{startDate:"2026-12-04",endDate:"2026-12-10"},previous:{startDate:"2026-11-27",endDate:"2026-12-03"}});
+ const totals={clicks:20,impressions:200,ctr:.1,position:4};
+ const base={state:"ready",totals,queries:[{key:"mechanik",...totals}],pages:[{key:"https://autoserwisglabcio.pl/poradniki/test",...totals}]};
+ const r=buildPerformance({days:7,time,origin:"https://autoserwisglabcio.pl",current:{...base,...w.current},previous:{...base,...w.previous,totals:{clicks:10,impressions:100,ctr:.1,position:7},pages:[],queries:[]},articles:[{slug:"test",title:"Test"},{slug:"missing",title:"Brak danych"}],local:{checks:[],posts:[],snapshots:[{kind:"own",source:"Google Maps",phrase:"Mechanik",location:"Centrum",date:"2026-12-02",rank:5,rating:null,reviews:null},{kind:"own",source:"Google Maps",phrase:"mechanik",location:"centrum",date:"2026-12-10",rank:2,rating:null,reviews:null},{kind:"own",source:"Google Maps",phrase:"mechanik",location:"Południe",date:"2026-12-10",rank:1,rating:null,reviews:null}]},staging:true});
+ assert.equal(r.delta.clicks,10);assert.equal(r.delta.position,-3);assert.equal(r.queries[0].previous,null);assert.equal(r.articles.find(a=>a.path.endsWith("missing")).current,null);assert.equal(r.local[0].rankDelta,3);assert.equal(r.local[1].rankDelta,null);assert.equal(r.staging,true);
+});
+test("Performance API protects private history and records staging reports without external calls",async t=>{
+ const get=await fixture(t,{noindex:true});
+ const endpoint="/api/admin/seo/performance";
+ assert.equal((await get(endpoint)).status,401);
+ const login=await get("/api/admin/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({login:"seo-test",password:"fixture-password"})});
+ const headers={cookie:login.headers.get("set-cookie").split(";")[0],"content-type":"application/json"};
+ const post=days=>get(endpoint,{method:"POST",headers,body:JSON.stringify({action:"run",days})});
+ assert.equal((await post(30)).status,400);
+ assert.equal((await get(endpoint,{method:"POST",headers:{...headers,origin:"https://other.invalid"},body:'{"action":"run","days":7}'})).status,403);
+ const result=await(await post(7)).json();assert.equal(result.result.state,"success");assert.equal(result.reports[0].staging,true);assert.equal(result.reports[0].current.state,"staging-disabled");assert.equal(result.reports[0].delta,null);
+ assert.equal((await(await post(7)).json()).result.state,"cooldown");
+ assert.equal((await(await post(28)).json()).result.state,"success");
+ assert.equal((await(await get(endpoint,{headers})).json()).reports.length,2);
+});
