@@ -1,4 +1,5 @@
 import { useEffect,useState } from "react";
+import SeoPageOpportunities from "./SeoPageOpportunities";
 type Metrics={start:string;end:string;clicks:number;impressions:number;ctr:number;position:number};
 type Report={at:string;scope:number;totalPages:number;gscState:string;duplicates:{left:string;right:string;titleSimilarity:number;bodySimilarity:number}[];cannibalization:{query:string;impressions:number;pages:{path:string;impressions:number;position:number}[]}[];gaps:{query:string;impressions:number;position:number}[];recommendations:{path:string;issues:string[]}[];comparisons:{path:string;observedAt:string;before:Metrics;after:Metrics}[]};
 type State={busy:boolean;reports:Report[];changes:{path:string;observedAt:string;before:{title:string;description:string};after:{title:string;description:string}}[];result?:{state:string}};
@@ -14,6 +15,7 @@ export default function SeoContentOptimizer(){
  return <div className="space-y-5">
  <section className={panel}><h2 className="text-xl font-bold">Content Optimizer & Automation Overview</h2><p className="mt-2 text-sm text-white/60">Analiza lokalna i Search Console, bez dodatkowego Gemini. Rekomendacje nie zmieniają treści. Wyniki to sygnały do oceny, nie potwierdzone problemy rankingowe.</p><div className="mt-4 flex flex-wrap gap-2"><button className={button} disabled={busy||!data||data.busy} onClick={()=>void run()}>Wykonaj analizę</button><button className={button} disabled={busy} onClick={()=>void load()}>Odśwież</button></div></section>
  {error&&<p role="alert" className={panel+" text-red-300"}>{error}</p>}{message&&<p role="status" className={panel}>{message}</p>}
+ <SeoPageOpportunities />
  {overview&&<section className={panel}><h3 className="font-bold">Stan automatyzacji</h3><div className="mt-3 grid gap-3 md:grid-cols-2 lg:grid-cols-3">{[
  ["AI",overview.ai.error?"Błąd magazynu":(overview.ai.ready&&overview.ai.enabled?"Aktywny":"Nieaktywny lub nieskonfigurowany")+" · szkice: "+(overview.ai.waiting??0)],
  ["Baza wiedzy",overview.knowledge.error?"Błąd magazynu":(overview.knowledge.public??0)+" publicznych · "+(overview.knowledge.drafts??0)+" szkiców"],
@@ -21,7 +23,7 @@ export default function SeoContentOptimizer(){
  ["Health Monitor",overview.monitor.error?"Błąd magazynu":overview.monitor.enabled?"Harmonogram włączony":"Tylko ręcznie"],
  ["Search Console",overview.gsc.configured?"Skonfigurowany":"Brak konfiguracji / staging"],
  ["Rekomendacje",overview.optimizer.error?"Błąd magazynu":String(overview.optimizer.recommendations??0)]
- ].map(([label,value])=><div key={label} className="border border-white/10 p-3"><p className="text-xs text-white/50">{label}</p><p className="mt-2 font-bold">{value}</p></div>)}</div>{overview.staging&&<p className="mt-3 text-sm text-[#e0ad31]">Staging — zewnętrzne integracje są zablokowane.</p>}</section>}
+ ].map(([label,value])=><div key={label} className="border border-white/10 p-3"><p className="text-xs text-white/50">{label}</p><p className="mt-2 font-bold">{value}</p></div>)}</div>{overview.staging&&<p className="mt-3 text-sm text-[#e0ad31]">Staging — harmonogramy i IndexNow są zablokowane; kontrolowany odczyt GSC może być aktywny.</p>}</section>}
  {data&&<section className={panel}><h3 className="font-bold">Historia raportów</h3>{data.reports.length?<select aria-label="Wybierz raport" className="mt-3 bg-[#111211] p-2 text-sm" value={selected} onChange={e=>setSelected(Number(e.target.value))}>{data.reports.map((x,i)=><option key={x.at} value={i}>{new Date(x.at).toLocaleString("pl-PL")}</option>)}</select>:<p className="mt-2 text-sm text-white/50">Brak raportów. Uruchom pierwszą analizę.</p>}</section>}
  {r&&<>
  <section className={panel}><h3 className="font-bold">Podobne treści ({r.duplicates.length})</h3><p className="mt-2 text-sm text-white/55">Zakres: {r.scope}/{r.totalPages} stron. Tytuły i dostępna treść CMS, nie pełne renderowanie.</p>{r.duplicates.map(d=><div key={d.left+"|"+d.right} className="mt-3 border-t border-white/10 pt-3 text-sm"><p>{d.left} ↔ {d.right}</p><p className="text-[#e0ad31]">Podobieństwo tytułu {d.titleSimilarity}% · treści {d.bodySimilarity}%</p></div>)}</section>
